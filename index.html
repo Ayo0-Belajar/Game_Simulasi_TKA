@@ -880,7 +880,7 @@
                     subtitle: CUSTOM_APP_SUBTITLE,
                     guruPhoto: CUSTOM_GURU_PHOTO
                 };
-                await fetchWithTimeout(firebaseURL + "app_settings.json", { method: 'PUT', body: JSON.stringify(payload) });
+                await fetchWithTimeout(firebaseURL + "app_settings.json", { method: 'PATCH', body: JSON.stringify(payload) });
                 alert("✅ Pengaturan (Teks & Foto) berhasil disimpan ke database!");
             } catch (e) { alert("Gagal menyimpan ke database, namun perubahan berlaku sementara."); }
         };
@@ -1140,7 +1140,8 @@ Materi yang ingin dibuat: [TULIS MATERI ANDA DI SINI, CONTOH: Bahasa Indonesia K
         async function loadClassesFromFirebase() {
             let loadedFromFB = false;
             try {
-                const res = await fetchWithTimeout(firebaseURL + "kelas.json", {}, 4000);
+                const res = await fetchWithTimeout(firebaseURL + "kelas.json", {}, 10000);
+                if (!res.ok) throw new Error("HTTP " + res.status);
                 const data = await res.json();
                 if (data) {
                     classList = sanitizeClassList(data);
@@ -1167,19 +1168,37 @@ Materi yang ingin dibuat: [TULIS MATERI ANDA DI SINI, CONTOH: Bahasa Indonesia K
             renderClassManageList();
         }
 
+        let sudahDiperingatkan = false;
+        let versiKelas = 0;          // naik setiap guru menyimpan perubahan kelas
+        let kelasBelumTersimpan = false;
+        let kelasSedangDikirim = false;
         async function saveClassesToFirebase() {
+            // Hanya guru utama yang boleh menulis daftar kelas ke database
+            if (!isGuruMode || document.body.classList.contains('guest-mode')) return false;
+            versiKelas++;
+            kelasBelumTersimpan = true;
+            if (kelasSedangDikirim) return true; // pengiriman yang berjalan akan mengirim data terbaru
+            kelasSedangDikirim = true;
             isSavingClasses = true;
             try { localStorage.setItem('kelas_cache', JSON.stringify(classList)); } catch(e) {}
 
-            let success = false;
+            let success = false, versiTerkirim;
             try {
-                const res = await fetchWithTimeout(firebaseURL + "kelas.json", { method: 'PUT', body: JSON.stringify(classList) }, 5000);
-                if (res.ok) success = true;
+                do {
+                    versiTerkirim = versiKelas;
+                    const res = await fetchWithTimeout(firebaseURL + "kelas.json", { method: 'PUT', body: JSON.stringify(classList) }, 15000);
+                    success = res.ok;
+                } while (success && versiTerkirim !== versiKelas);
             } catch (e) {
+                success = false;
                 console.warn("Gagal sinkron Firebase (timeout/error):", e.message);
             }
-
-            setTimeout(() => { isSavingClasses = false; }, 3000);
+            kelasSedangDikirim = false;
+            isSavingClasses = false;
+            versiKelas++; // data yang diambil saat pengiriman masih berjalan dianggap lama
+            if (success) kelasBelumTersimpan = false;
+            else if (!sudahDiperingatkan) { sudahDiperingatkan = true; alert("⚠️ Data kelas belum tersimpan online. Jangan tutup halaman, periksa internet. Aplikasi akan mencoba lagi."); }
+            if (success) sudahDiperingatkan = false;
             return success;
         }
 
@@ -1320,7 +1339,7 @@ Materi yang ingin dibuat: [TULIS MATERI ANDA DI SINI, CONTOH: Bahasa Indonesia K
                 btn.onclick = (e) => {
                     e.preventDefault(); e.stopPropagation();
                     const cc = getClassById(editingClassId);
-                    if (cc && cc.students) { cc.students.splice(idx, 1); renderEditStudentList(); }
+                    if (cc && cc.students) { cc.students.splice(idx, 1); renderEditStudentList(); saveClassesToFirebase(); }
                 };
                 row.appendChild(span);
                 row.appendChild(btn);
@@ -1339,6 +1358,7 @@ Materi yang ingin dibuat: [TULIS MATERI ANDA DI SINI, CONTOH: Bahasa Indonesia K
             c.students.push(name);
             input.value = '';
             renderEditStudentList();
+            saveClassesToFirebase();
             playSound(700, 'sine', 0.1);
         };
         document.getElementById('new-student-name').addEventListener('keypress', (e) => {
@@ -1393,6 +1413,7 @@ Materi yang ingin dibuat: [TULIS MATERI ANDA DI SINI, CONTOH: Bahasa Indonesia K
 
         async function fetchDatabase() {
             try {
+                const versiSaatAmbil = versiKelas;
                 const data = await ambilDataDatabase();
                 if (data) { 
                     if (!isMutatingAttendance) {
@@ -1408,17 +1429,11 @@ Materi yang ingin dibuat: [TULIS MATERI ANDA DI SINI, CONTOH: Bahasa Indonesia K
                     rocketHighscores = data.rocket_scores || {}; 
                     if (data.password_guru) guruPassword = data.password_guru; 
                     
-                    if (!isSavingClasses && data.kelas) {
-                        const sanitizedData = sanitizeClassList(data.kelas);
-                        const fbClassIds = new Set(sanitizedData.map(c => c.id));
-                        const localOnlyClasses = classList.filter(c => !fbClassIds.has(c.id));
-                        
-                        if (localOnlyClasses.length > 0) {
-                            classList = [...sanitizedData, ...localOnlyClasses];
-                            saveClassesToFirebase();
-                        } else {
-                            classList = sanitizedData;
-                        }
+                    if (kelasBelumTersimpan) {
+                        saveClassesToFirebase(); // coba kirim ulang perubahan guru
+                    } else if (data.kelas && versiSaatAmbil === versiKelas) {
+                        // abaikan data lama yang diambil sebelum perubahan terakhir
+                        classList = sanitizeClassList(data.kelas);
                     }
                 } else { 
                     if (!isMutatingAttendance) { presentStudentsQuiz = []; presentStudentsGame = []; }
@@ -4357,7 +4372,7 @@ function cbt_checkSavedSession() {
             });
         }
         async function cbt_muatInfo() {
-            const res = await cbt_readRemote('cbt_tka_info.json');
+            const res = await cbt_readRemote('app_settings/cbt_info.json');
             let data = res.ok ? res.data : null;
             if (!res.ok) { try { data = JSON.parse(localStorage.getItem('game_v32_cbt_info') || 'null'); } catch (e) {} }
             if (data && data.mapel && data.sambutan) {
@@ -4373,10 +4388,14 @@ function cbt_checkSavedSession() {
             if (!mapel || !sambutan) { alert('Nama mata pelajaran dan tulisan sambutan tidak boleh kosong.'); return; }
             cbtInfo = { mapel, sambutan };
             try { localStorage.setItem('game_v32_cbt_info', JSON.stringify(cbtInfo)); } catch (e) {}
-            const ok = await cbt_writeRemote('cbt_tka_info.json', cbtInfo);
+            let ok = false, sebab = 'tidak ada koneksi';
+            try {
+                const r = await fetch(window.firebaseURL + 'app_settings.json', { method: 'PATCH', body: JSON.stringify({ cbt_info: cbtInfo }) });
+                ok = r.ok; sebab = 'HTTP ' + r.status;
+            } catch (e) {}
             delete mapelEl.dataset.dirty; delete sambutanEl.dataset.dirty;
             cbt_terapkanInfo();
-            alert(ok ? '✅ Judul dan sambutan tersimpan.' : '⚠️ Tersimpan di HP ini saja. Periksa internet atau Rules Firebase.');
+            alert(ok ? '✅ Judul dan sambutan tersimpan.' : '⚠️ Tersimpan di HP ini saja (' + sebab + '). Periksa internet atau Rules Firebase.');
         }
 
         async function cbt_refreshData(onlyRecords = false) {
