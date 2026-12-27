@@ -4928,7 +4928,14 @@ function cbt_checkSavedSession() {
             const terjawab = Object.values(examState.answers || {}).filter(v => Array.isArray(v) ? v.some(x => x !== null && x !== undefined) : v !== null && v !== undefined).length;
             cbt_writeRemote(`app_settings/progres_tka/${cbtEncodeKey(kelas + '::' + nama + '::' + kodeMapel(cbtInfo.mapel))}.json`, { nama, kelas, mapel: cbtInfo.mapel, terjawab, total: questionsData.length, t: Date.now(), selesai: !!selesai });
         }
-        setInterval(() => { if (document.body.classList.contains('cbt-ujian')) cbt_kirimProgres(false); }, 20000);
+        setInterval(() => { if (document.body.classList.contains('cbt-ujian')) cbt_kirimProgres(false); }, 10000);
+        // kirim segera (1 detik) setelah siswa memilih jawaban
+        let cbtProgresId = null;
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('#questionContainer')) return;
+            clearTimeout(cbtProgresId);
+            cbtProgresId = setTimeout(() => { if (document.body.classList.contains('cbt-ujian')) cbt_kirimProgres(false); }, 1000);
+        });
         (function () {
             const panel = document.getElementById('cbt-admin-panel');
             if (!panel) return;
@@ -4989,15 +4996,15 @@ function cbt_checkSavedSession() {
                     if (!res.ok) { baris('Gagal mengambil data. Periksa internet.', '#f87171'); return; }
                     const c = getClassById(sel.value); if (!c) return;
                     const data = Object.values(res.data || {}).filter(x => cocok(x, c.name));
-                    baris('Diperbarui otomatis tiap 15 detik', '#aaa');
+                    baris('Diperbarui otomatis tiap 5 detik', '#aaa');
                     (c.students || []).forEach(n => {
                         const x = data.find(d => d.nama === n);
                         if (!x) baris(`${n}: belum mulai`, '#999');
                         else if (x.selesai) baris(`${n}: selesai ✅`, '#4ade80');
-                        else baris(`${n}: ${x.terjawab}/${x.total} terjawab` + (Date.now() - x.t > 90000 ? ' • tidak aktif' : ''), Date.now() - x.t > 90000 ? '#fbbf24' : '#93c5fd');
+                        else baris(`${n}: ${x.terjawab}/${x.total} terjawab` + (Date.now() - x.t > 45000 ? ' • tidak aktif' : ''), Date.now() - x.t > 45000 ? '#fbbf24' : '#93c5fd');
                     });
                 };
-                muat(); pantauId = setInterval(muat, 15000);
+                muat(); pantauId = setInterval(muat, 5000);
             };
         })();
         (function () {
