@@ -402,7 +402,8 @@
                     <div class="form-group"><label>Ujian ditutup</label><input id="cbt-tutup-input" type="datetime-local"></div>
                     <div class="form-group"><label>Pembahasan untuk siswa</label>
                         <select id="cbt-bahas-select"><option value="otomatis">Langsung tampil setelah selesai</option><option value="setelahTutup">Tampil setelah jam ujian ditutup</option><option value="sembunyi">Disembunyikan (guru buka nanti)</option></select></div>
-                    <label style="display:flex;gap:8px;align-items:center;margin:6px 0;"><input type="checkbox" id="cbt-acak-input"> Acak urutan soal tiap siswa</label>
+                    <label style="display:flex;gap:8px;align-items:center;margin:6px 0;"><input type="checkbox" id="cbt-acak-input"> Acak Soal &amp; Jawaban</label>
+                    <p style="font-size:12px;color:#fbbf24;margin:0 0 8px;">Pastikan pembahasan dan pilihan jawaban tidak menyebut huruf, contoh: A dan B benar.</p>
                     <button type="button" class="action-btn" id="cbt-save-jadwal" style="background:#0ea5e9;color:white;margin-bottom:12px;">💾 Simpan Jadwal & Durasi</button>
                 </div>
                 <div class="form-group"><label>Token Khusus CBT TKA</label><input id="cbt-token-input" type="text" placeholder="Masukkan token ujian"></div>
@@ -4240,7 +4241,7 @@ function cbt_checkSavedSession() {
         function cbt_startNewExam() {
             const nameInput = document.getElementById('studentName').value.trim();
             const classInput = document.getElementById('studentClass').value.trim();
-            examState.urutan = null;
+            examState.urutan = null; examState.opsi = null;
             const durationMinutes = cbtJadwal.durasi || parseInt(document.getElementById('examDuration').value, 10) || 60;
 
             if (!nameInput) {
@@ -4889,14 +4890,60 @@ function cbt_checkSavedSession() {
                 if (!el.dataset.dirty && document.activeElement !== el) el.value = v;
             });
         }
+        let cbtBank = null, cbtSesi = null;
+        const cbt_bank = () => (cbtSesi && questionsData === cbtSesi) ? cbtBank : questionsData;
+        function cbt_kocok(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+        const cbt_kolomPilihan = (q) => (q.type === 'CAT' && Array.isArray(q.statements) && q.statements.length) ? 'statements' : 'options';
+        // soal satu grup tetap menjadi satu blok; soal bebas adalah blok sendiri
+        function cbt_urutanUnit(list) {
+            const grup = new Map(), unit = [];
+            list.forEach(q => {
+                if (!q.group) { unit.push([q.id]); return; }
+                if (!grup.has(q.group)) { grup.set(q.group, []); unit.push(grup.get(q.group)); }
+                grup.get(q.group).push(q.id);
+            });
+            unit.forEach(cbt_kocok);
+            return cbt_kocok(unit).flat();
+        }
+        function cbt_terapkanOpsi(q, u) {
+            const soal = JSON.parse(JSON.stringify(q)), k = cbt_kolomPilihan(q);
+            if (!u || !Array.isArray(q[k]) || u.length !== q[k].length) return soal;
+            soal[k] = u.map(i => q[k][i]);
+            if (q.type === 'PG') soal.answer = u.indexOf(Number(q.answer));
+            else if (q.type === 'PGK') soal.answer = q.answer.map(a => u.indexOf(Number(a))).sort((a, b) => a - b);
+            else if (q.type === 'CAT') soal.answer = u.map(i => q.answer[i]);
+            return soal;
+        }
         function cbt_susunSoal() {
-            if (!examState.urutan && cbtJadwal.acak && Object.values(examState.answers || {}).every(v => v === null || v === undefined || (Array.isArray(v) && v.every(x => x === null || x === undefined)))) {
-                const a = questionsData.map(q => q.id);
-                for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
-                examState.urutan = a;
+            cbtBank = cbt_bank();
+            const kosong = Object.values(examState.answers || {}).every(v => v === null || v === undefined || (Array.isArray(v) && v.every(x => x === null || x === undefined)));
+            if (!examState.urutan && cbtJadwal.acak && kosong) {
+                examState.urutan = cbt_urutanUnit(cbtBank);
+                examState.opsi = {};
+                cbtBank.forEach(q => { examState.opsi[q.id] = cbt_kocok([...(q[cbt_kolomPilihan(q)] || []).keys()]); });
             }
             const u = examState.urutan;
-            questionsData.sort((x, y) => u ? u.indexOf(x.id) - u.indexOf(y.id) : x.id - y.id);
+            cbtSesi = cbtBank.map(q => cbt_terapkanOpsi(q, examState.opsi && examState.opsi[q.id]));
+            if (u) cbtSesi.sort((x, y) => u.indexOf(x.id) - u.indexOf(y.id));
+            questionsData = cbtSesi;
+        }
+        // format JSON: array lama, atau {stimuli, questions}
+        function cbt_normalisasiSoal(parsed) {
+            if (Array.isArray(parsed)) return { questions: parsed };
+            if (!parsed || !Array.isArray(parsed.questions)) return { error: 'Format JSON tidak dikenal.' };
+            const stimuli = parsed.stimuli || {};
+            for (const q of parsed.questions) if (q && q.group && !Object.prototype.hasOwnProperty.call(stimuli, q.group)) return { error: 'Stimulus grup "' + q.group + '" tidak ditemukan.' };
+            return { questions: parsed.questions.map(q => q && ({ ...q, stimulus: q.group ? stimuli[q.group] : (q.stimulus || '') })) };
+        }
+        function cbt_keFormatGrup(list) {
+            if (!list.some(q => q.group)) return list;
+            const stimuli = {};
+            const questions = list.map(q => {
+                if (!q.group) return { ...q, group: null };
+                if (!(q.group in stimuli)) stimuli[q.group] = q.stimulus || '';
+                const { stimulus, ...sisa } = q; return sisa;
+            });
+            return { stimuli, questions };
         }
         async function cbt_muatJadwal() {
             const res = await cbt_readRemote('app_settings/cbt_jadwal.json');
@@ -5101,13 +5148,15 @@ function cbt_checkSavedSession() {
                 const resToken = await cbt_readRemote('cbt_tka_token.json');
                 if (resToken.ok && typeof resToken.data === 'string' && resToken.data) cbtToken = resToken.data;
                 localStorage.setItem('game_v32_cbt_token', cbtToken);
-                const resQuestions = await cbt_readRemote('cbt_tka_questions.json');
+                const rv = document.getElementById('reviewContainer');
+                const sesiDipakai = document.body.classList.contains('cbt-ujian') || !!(rv && rv.childElementCount && !rv.closest('.hidden'));
+                const resQuestions = sesiDipakai ? { ok: false } : await cbt_readRemote('cbt_tka_questions.json');
                 if (resQuestions.ok && Array.isArray(resQuestions.data) && resQuestions.data.length) {
-                    if (JSON.stringify(questionsData) !== JSON.stringify(resQuestions.data)) {
+                    if (JSON.stringify(cbt_bank()) !== JSON.stringify(resQuestions.data)) {
                         questionsData = resQuestions.data; cbt_resetQuestionState();
                     }
-                } else {
-                    try { const localQ=JSON.parse(localStorage.getItem('game_v32_cbt_questions')||'null'); if(Array.isArray(localQ)&&localQ.length && JSON.stringify(questionsData)!==JSON.stringify(localQ)){questionsData=localQ;cbt_resetQuestionState();} } catch(e){}
+                } else if (!sesiDipakai) {
+                    try { const localQ=JSON.parse(localStorage.getItem('game_v32_cbt_questions')||'null'); if(Array.isArray(localQ)&&localQ.length && JSON.stringify(cbt_bank())!==JSON.stringify(localQ)){questionsData=localQ;cbt_resetQuestionState();} } catch(e){}
                 }
             }
             cbt_renderStudentDropdown(); cbt_renderRanking(); cbt_renderAdminStatus();
@@ -5217,14 +5266,20 @@ function cbt_checkSavedSession() {
                     row.append(sp,b); list.appendChild(row);
                 });
             }
-            const ta=document.getElementById('cbt-questions-editor'); if(ta && !ta.dataset.dirty && document.activeElement!==ta) { ta.value=JSON.stringify(questionsData,null,2); ta.dataset.loaded='1'; }
+            const ta=document.getElementById('cbt-questions-editor'); if(ta && !ta.dataset.dirty && document.activeElement!==ta) { ta.value=JSON.stringify(cbt_keFormatGrup(cbt_bank()),null,2); ta.dataset.loaded='1'; }
         }
         async function cbt_saveQuestions() {
             const ta=document.getElementById('cbt-questions-editor'); let parsed;
             try { parsed=JSON.parse(ta.value); } catch(e) { alert('JSON tidak valid: '+e.message); return; }
-            if(!Array.isArray(parsed)||!parsed.length||parsed.some(q=>{
+            const hasil = cbt_normalisasiSoal(parsed);
+            if (hasil.error) { alert('❌ ' + hasil.error); return; }
+            parsed = hasil.questions;
+            const ids = parsed.map(q => q && q.id);
+            const ganda = ids.find((v, i) => ids.indexOf(v) !== i);
+            if (ganda !== undefined) { alert('❌ Ada id soal yang ganda: ' + ganda); return; }
+            if(!parsed.length||parsed.some(q=>{
                 if(!q||!['PG','PGK','CAT'].includes(q.type)||!q.question||q.answer===undefined) return true;
-                if(q.type==='CAT') return !Array.isArray(q.statements)||!q.statements.length||!Array.isArray(q.answer)||q.answer.length!==q.statements.length;
+                if(q.type==='CAT') { const st=q[cbt_kolomPilihan(q)]; return !Array.isArray(st)||!st.length||!Array.isArray(q.answer)||q.answer.length!==st.length; }
                 return !Array.isArray(q.options)||q.options.length<2;
             })) { alert('Format soal CBT tidak sesuai. Pastikan setiap soal memiliki id, type (PG/PGK/CAT), level, topic, stimulus, question, options (untuk PG/PGK) atau statements (untuk CAT), dan answer.'); return; }
             questionsData=parsed; cbt_resetQuestionState();
@@ -5290,77 +5345,65 @@ function cbt_checkSavedSession() {
             if(window.cbt_returnToStudentMenu) window.cbt_returnToStudentMenu();
         }
         async function cbt_copyPrompt() {
-            const p = `Tolong buatkan soal ujian CBT TKA SD dalam format JSON Array murni TANPA teks pembuka, TANPA teks penutup, dan TANPA blok markdown (\`\`\`), sehingga bisa langsung di-parse sebagai JSON valid.
+            const p = String.raw`Buatkan soal ujian CBT TKA SD dalam format JSON murni TANPA teks pembuka, TANPA teks penutup, dan TANPA blok markdown, sehingga bisa langsung di-parse sebagai JSON valid.
 
-Gunakan 3 tipe soal berikut: "PG" (Pilihan Ganda), "PGK" (Pilihan Ganda Kompleks - pilih 2 jawaban), dan "CAT" (Pilihan Ganda Kategori Benar/Salah).
+Gunakan format berikut, stimulus ditulis satu kali di dalam "stimuli" dan soal ditulis di dalam "questions":
 
-WAJIB ikuti struktur JSON persis seperti contoh di bawah ini:
-
-[
-  {
-    "id": 1,
-    "type": "PG",
-    "level": "C4 (Menganalisis)",
-    "topic": "Nama Materi",
-    "explanation": "Cara mengerjakan bernomor, satu langkah per baris: 1. ... 2. ... 3. ...",
-    "stimulus": "Teks bacaan, studi kasus, atau ilustrasi soal. Gunakan <br> untuk baris baru dan <b>...</b> atau <i>...</i> jika perlu.",
-    "question": "Pertanyaan utama berdasarkan stimulus di atas ....",
-    "options": [
-      "Pilihan jawaban A",
-      "Pilihan jawaban B",
-      "Pilihan jawaban C",
-      "Pilihan jawaban D"
-    ],
-    "answer": 1
+{
+  "stimuli": {
+    "nama-grup": "<b>Judul Stimulus</b><br>Isi stimulus lengkap..."
   },
-  {
-    "id": 2,
-    "type": "PGK",
-    "level": "C5 (Mengevaluasi)",
-    "topic": "Nama Materi",
-    "explanation": "Cara mengerjakan bernomor, satu langkah per baris: 1. ... 2. ... 3. ...",
-    "stimulus": "Teks bacaan atau kasus untuk soal pilihan ganda kompleks.",
-    "question": "Pilihlah <b>dua</b> pernyataan yang paling tepat berdasarkan stimulus di atas!",
-    "options": [
-      "Pernyataan opsi pertama",
-      "Pernyataan opsi kedua",
-      "Pernyataan opsi ketiga",
-      "Pernyataan opsi keempat"
-    ],
-    "answer": [0, 2]
-  },
-  {
-    "id": 3,
-    "type": "CAT",
-    "level": "C4 (Menganalisis)",
-    "topic": "Nama Materi",
-    "explanation": "Cara mengerjakan bernomor, satu langkah per baris: 1. ... 2. ... 3. ...",
-    "stimulus": "Teks bacaan atau data untuk dianalisis benar/salahnya.",
-    "question": "Tentukan ketepatan setiap pernyataan berikut dengan memilih <b>Benar</b> atau <b>Salah</b>!",
-    "statements": [
-      "Teks pernyataan pertama yang akan dinilai Benar atau Salah.",
-      "Teks pernyataan kedua yang akan dinilai Benar atau Salah.",
-      "Teks pernyataan ketiga yang akan dinilai Benar atau Salah."
-    ],
-    "answer": [true, false, true]
-  }
-]
+  "questions": [
+    {
+      "id": 1,
+      "group": "nama-grup",
+      "type": "PG",
+      "level": "C4 (Menganalisis)",
+      "topic": "Nama Materi",
+      "explanation": "1. Langkah pertama\n2. Langkah kedua\n3. Kesimpulan",
+      "question": "Pertanyaan berdasarkan stimulus ....",
+      "options": ["Pilihan A", "Pilihan B", "Pilihan C", "Pilihan D"],
+      "answer": 1
+    },
+    { "id": 2, "group": "nama-grup", "type": "PGK", "level": "C5 (Mengevaluasi)", "topic": "Nama Materi", "explanation": "1. ...\n2. ...", "question": "Pilih 2 jawaban yang benar ....", "options": ["Pilihan A", "Pilihan B", "Pilihan C", "Pilihan D"], "answer": [0, 2] },
+    { "id": 3, "group": "nama-grup", "type": "CAT", "level": "C5 (Mengevaluasi)", "topic": "Nama Materi", "explanation": "1. ...\n2. ...", "question": "Tentukan Benar atau Salah untuk tiap pernyataan.", "statements": ["Pernyataan 1", "Pernyataan 2", "Pernyataan 3"], "answer": [true, false, true] }
+  ]
+}
 
-ATURAN KETAT (JANGAN DILANGGAR):
-1. "id": Nomor urut integer mulai dari 1, 2, 3, dst.
-2. "type": HANYA boleh berisi salah satu dari: "PG", "PGK", atau "CAT".
-3. Untuk tipe "PG":
-   - WAJIB memiliki field "options" (array berisi tepat 4 string).
-   - "answer" WAJIB berupa 1 angka integer index jawaban benar (0, 1, 2, atau 3).
-4. Untuk tipe "PGK":
-   - WAJIB memiliki field "options" (array berisi tepat 4 string).
-   - "answer" WAJIB berupa array berisi tepat 2 angka integer index jawaban benar (contoh: [0, 1]).
-5. Untuk tipe "CAT" (Benar / Salah):
-   - DILARANG hanya memakai "options" tanpa "statements"! Tipe "CAT" WAJIB memiliki field "statements" (array berisi 3 string pernyataan yang akan muncul di tabel Benar/Salah).
-   - "answer" WAJIB berupa array boolean dengan panjang sama persis dengan jumlah "statements" (contoh: [true, true, false]). Jangan gunakan string "Benar"/"Salah" pada "answer", gunakan boolean true / false.
-6. Pastikan seluruh tanda kutip ganda (") di dalam teks di-escape (\") atau gunakan kutip tunggal (') agar JSON tidak error.
+ATURAN JUMLAH SOAL:
+1. Total soal dan jumlah grup ditentukan di bagian bawah prompt ini.
+2. Setiap grup berisi 3 sampai 5 soal.
+3. Soal bebas adalah penggenap: jumlah soal bebas = total soal dikurangi jumlah semua soal grup.
+4. Jumlah soal bebas WAJIB minimal 15% dari total soal. Jika tidak tercapai, kurangi jumlah soal grup.
+5. Contoh: total 40 soal dengan 10 grup berisi total 30 soal, maka soal bebasnya 10 soal.
 
-Materi & jumlah soal yang diminta: [TULIS MATERI DAN JUMLAH SOAL DI SINI, CONTOH: Matematika Kelas 6 - Pecahan dan Desimal, 40 soal campuran PG, PGK, dan CAT]`;
+ATURAN GRUP DAN STIMULUS:
+1. Setiap stimulus ditulis SATU KALI saja di dalam "stimuli", kuncinya berupa slug huruf kecil dipisah tanda hubung, contoh "danau-untuk-semua".
+2. Setiap grup WAJIB mengandung minimal 1 soal PG, 1 soal PGK, dan 1 soal CAT. Soal ke-4 dan ke-5 boleh tipe apa saja.
+3. Semua soal dalam satu grup memakai "group" yang sama persis dengan kunci stimulusnya, dan id-nya berurutan.
+4. Soal grup DILARANG memiliki field "stimulus" sendiri.
+5. Soal bebas memakai "group": null, boleh memiliki "stimulus" sendiri atau tanpa stimulus.
+6. Dilarang menulis "berdasarkan teks sebelumnya" atau merujuk nomor soal lain.
+7. Stimulus dibuat panjang, kaya data, dan tidak mudah ditebak. B. Indonesia berupa teks bacaan, Matematika berupa studi kasus beserta data atau tabel.
+8. Gunakan <br> untuk baris baru dan <b>...</b> untuk judul atau penekanan.
+
+ATURAN TIPE DAN KUALITAS SOAL:
+1. Semua soal HOTS, level hanya C4 (Menganalisis), C5 (Mengevaluasi), atau C6 (Mencipta).
+2. PG: "options" tepat 4 pilihan, "answer" 1 angka index 0-3.
+3. PGK: "options" tepat 4 pilihan, "answer" array tepat 2 angka index, contoh [0,2].
+4. CAT: WAJIB "statements" tepat 3 pernyataan dan "answer" array boolean tepat 3, contoh [true,false,true]. Dilarang hanya memakai "options" untuk CAT.
+5. Pengecoh dibuat mirip dan masuk akal, bukan asal salah.
+6. Pola jawaban tidak boleh sama 2x berturut-turut dan posisi jawaban benar harus bervariasi.
+7. "explanation" berisi cara mengerjakan bernomor, satu langkah per baris, diakhiri kesimpulan.
+8. DILARANG menyebut huruf jawaban di pertanyaan maupun pembahasan, karena pilihan jawaban akan diacak oleh aplikasi. Sebutkan isi jawabannya.
+9. DILARANG membuat pilihan "semua jawaban benar", "A dan B benar", dan sejenisnya.
+10. "id" berurutan mulai dari 1 dan tidak boleh ganda.
+
+Mapel: [TULIS MAPEL]
+Kelas: [TULIS KELAS]
+Materi: [TULIS MATERI]
+Total soal: [TULIS ANGKA]
+Jumlah grup stimulus: [TULIS ANGKA]`;
             const copied = await copyTextCompat(p);
             if (copied) { alert('✅ Format AI CBT TKA (lengkap PG, PGK, & CAT) berhasil disalin! Silakan tempel (paste) di ChatGPT/Gemini.'); }
         }
