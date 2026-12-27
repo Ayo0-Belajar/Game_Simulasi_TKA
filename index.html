@@ -395,6 +395,16 @@
                 <input id="cbt-mapel-input" type="hidden">
                 <div class="form-group"><label>Tulisan di bawah "Selamat Datang, Peserta Ujian!"</label><textarea id="cbt-sambutan-input" rows="3" style="width:100%;"></textarea></div>
                 <button type="button" class="action-btn" id="cbt-save-info" style="background:#8b5cf6;color:white;margin-bottom:12px;">💾 Simpan Judul &amp; Sambutan</button>
+                <div id="cbt-jadwal-box" style="border-top:2px dashed #555;margin-top:10px;padding-top:10px;">
+                    <h3 style="font-size:15px;margin:0 0 6px;">🗓️ Jadwal, Durasi & Pembahasan</h3>
+                    <div class="form-group"><label>Durasi ujian (menit, kosongkan agar siswa memilih)</label><input id="cbt-durasi-input" type="number" min="10" max="180"></div>
+                    <div class="form-group"><label>Ujian dibuka (kosongkan = kapan saja)</label><input id="cbt-buka-input" type="datetime-local"></div>
+                    <div class="form-group"><label>Ujian ditutup</label><input id="cbt-tutup-input" type="datetime-local"></div>
+                    <div class="form-group"><label>Pembahasan untuk siswa</label>
+                        <select id="cbt-bahas-select"><option value="otomatis">Langsung tampil setelah selesai</option><option value="setelahTutup">Tampil setelah jam ujian ditutup</option><option value="sembunyi">Disembunyikan (guru buka nanti)</option></select></div>
+                    <label style="display:flex;gap:8px;align-items:center;margin:6px 0;"><input type="checkbox" id="cbt-acak-input"> Acak urutan soal tiap siswa</label>
+                    <button type="button" class="action-btn" id="cbt-save-jadwal" style="background:#0ea5e9;color:white;margin-bottom:12px;">💾 Simpan Jadwal & Durasi</button>
+                </div>
                 <div class="form-group"><label>Token Khusus CBT TKA</label><input id="cbt-token-input" type="text" placeholder="Masukkan token ujian"></div>
                 <button class="action-btn" id="cbt-save-token" style="background:#0ea5e9;color:white;">🔐 Simpan Token</button>
                 <div class="form-group" style="margin-top:12px;"><label>Bank Soal CBT TKA (JSON asli)</label><textarea id="cbt-questions-editor" spellcheck="false" style="width:100%;min-height:220px;padding:10px;background:#111;color:#d4ffd4;border:2px solid #555;border-radius:5px;font-family:monospace;font-size:12px;box-sizing:border-box;"></textarea></div>
@@ -426,7 +436,7 @@
                 </div>
                 <div style="display: flex; gap: 10px; margin-bottom: 10px; flex-wrap:wrap;">
                     <button class="action-btn" id="resetAbsenQuizBtn" style="background: #f59e0b; color: white; font-size: 12px; flex: 1;">Reset Absen Kuis (Semua Kelas)</button>
-                    <button class="action-btn" id="resetAbsenGameBtn" style="background: #8b5cf6; color: white; font-size: 12px; flex: 1;">Reset Absen Game (Semua Kelas)</button>
+                    <button class="action-btn" id="resetAbsenGameBtn" style="display:none;" aria-hidden="true"></button>
                 </div>
                 <div class="form-group">
                     <label>Filter Kelas:</label>
@@ -481,6 +491,8 @@
                     <input type="text" id="new-student-name" placeholder="Nama siswa baru..." style="flex:1; margin-bottom:0;">
                     <button class="action-btn" id="addStudentBtn" style="background:#4CAF50; color:white; font-size:13px; padding:8px 12px;">➕</button>
                 </div>
+                <textarea id="bulk-student-names" rows="3" placeholder="Atau tempel banyak nama sekaligus, satu nama per baris..." style="width:100%; margin-top:6px; font-size:13px;"></textarea>
+                <button class="action-btn" id="addBulkStudentsBtn" style="background:#4CAF50; color:white; font-size:13px; width:100%; margin-bottom:8px;">➕ Tambah dari Daftar</button>
                 <div id="edit-student-list" style="max-height:240px; overflow-y:auto; text-align:left;"></div>
             </div>
             <div class="btn-row">
@@ -710,10 +722,10 @@
                 document.addEventListener('keydown', tombolKeyboard, true);
                 setTimeout(() => (item.konfirmasi && item.jenis === 'bahaya' ? batal : ya).focus(), 30);
             }
-            function toast(teks) {
+            function toast(teks, ikon) {
                 siapkan();
                 const el = document.createElement('div'); el.className = 'notif-toast';
-                const ik = document.createElement('span'); ik.textContent = '✅'; ik.style.fontSize = '20px';
+                const ik = document.createElement('span'); ik.textContent = ikon || '✅'; ik.style.fontSize = '20px';
                 const tx = document.createElement('span'); tx.textContent = teks;
                 el.append(ik, tx); kotakToast.appendChild(el);
                 setTimeout(() => { el.classList.add('keluar'); setTimeout(() => el.remove(), 320); }, 3200);
@@ -724,6 +736,7 @@
                 antrian.push({ jenis, teks, konfirmasi: false, labelYa: 'OK', labelBatal: '', selesai: () => {} });
                 tampilkanBerikut();
             };
+            window.notifToast = toast;
             window.konfirmasi = function (pesan, opsi) {
                 opsi = opsi || {};
                 const teks = bersih(pesan);
@@ -888,6 +901,100 @@
             const cbt = document.getElementById('cbt-module');
             if (cbt) pengamat.observe(cbt, { attributes: true, attributeFilter: ['style', 'class'] });
             perbarui();
+        })();
+        // ===== PAKET 2: akses guru tamu, catatan aktivitas, pengumuman, cadangan =====
+        (function () {
+            const $ = (id) => document.getElementById(id);
+            const tombol = (id, teks, warna) => `<button type="button" class="action-btn" id="${id}" style="background:${warna};color:#fff;font-size:13px;margin:4px 0;width:100%;">${teks}</button>`;
+            const kotak = 'border-top:2px dashed #555;margin-top:14px;padding-top:10px;text-align:left;';
+            const gaya = document.createElement('style');
+            gaya.textContent = 'body.guest-mode #app-settings-panel#app-settings-panel{display:block!important}body.guest-mode #app-settings-panel>:not(#umum-box){display:none!important}body.guest-mode #umum-box{border-top:0!important;margin-top:0!important}body.guest-mode #akses-tamu-box{display:none!important}body.guest-mode.boleh-reset .reset-one-btn{display:inline-block!important}#tamu-reset-kelas{display:none}body.guest-mode.boleh-reset #tamu-reset-kelas{display:block}';
+            document.head.appendChild(gaya);
+            $('attendance-panel').insertAdjacentHTML('beforeend', `<div id="tamu-reset-kelas">${tombol('btnTamuReset', 'Reset absensi kuis kelas ini', '#f59e0b')}</div>
+                <div id="akses-tamu-box" style="${kotak}"><b>Izinkan guru tamu mereset absensi</b>${tombol('btnAksesTamu', 'NONAKTIF', '#6b7280')}<div id="akses-kelas"></div>
+                <b style="display:block;margin-top:10px;">Catatan aktivitas guru tamu</b><div id="log-tamu" style="font-size:12px;color:#bbb;max-height:160px;overflow:auto;"></div>${tombol('btnHapusLog', 'Hapus catatan', '#ff6b6b')}</div>`);
+            $('app-settings-panel').insertAdjacentHTML('beforeend', `<div id="umum-box" style="${kotak}"><b>📢 Pengumuman untuk siswa</b><textarea id="umum-teks" rows="3" style="width:100%;margin:6px 0;background:#111;color:#fff;border:2px solid #888;border-radius:6px;padding:8px;"></textarea>${tombol('btnUmum', 'Simpan pengumuman (kosongkan untuk menghapus)', '#8b5cf6')}</div>
+                <div style="${kotak}"><b>🗄️ Cadangan data</b>${tombol('btnCadang', 'Unduh cadangan', '#0ea5e9')}${tombol('btnPulih', 'Pulihkan dari cadangan', '#f59e0b')}<input type="file" id="filePulih" accept=".json,application/json" style="display:none;"></div>`);
+            ['login-screen', 'student-choice-screen'].forEach(id => { const el = $(id); if (el) el.insertAdjacentHTML('afterbegin', '<div class="umum-banner" style="display:none;background:#fef3c7;color:#78350f;border-radius:10px;padding:10px 12px;margin:6px 0 10px;font-size:14px;white-space:pre-line;"></div>'); });
+
+            const baca = async (path) => { const r = await fetchWithTimeout(firebaseURL + path + '.json', {}, 10000); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+            const tulis = async (path, method, data) => { try { const r = await fetchWithTimeout(firebaseURL + path + '.json', { method, body: JSON.stringify(data) }, 15000); return r.ok; } catch (e) { return false; } };
+            const gagal = () => alert('❌ Belum tersimpan. Periksa internet Anda.');
+            const tamu = () => document.body.classList.contains('guest-mode');
+            let akses = { aktif: false, kelas: {} };
+
+            window.catatTamu = (teks) => { if (tamu()) tulis('app_settings/log_tamu', 'POST', { t: Date.now(), teks }); };
+            function terapkanAkses() {
+                const f = $('attendance-class-filter');
+                document.body.classList.toggle('boleh-reset', tamu() && !!akses.aktif && !!(akses.kelas || {})[f && f.value]);
+                const b = $('btnAksesTamu'); b.textContent = akses.aktif ? 'AKTIF (tekan untuk mematikan)' : 'NONAKTIF (tekan untuk mengaktifkan)'; b.style.background = akses.aktif ? '#16a34a' : '#6b7280';
+                const w = $('akses-kelas'); w.innerHTML = '';
+                classList.forEach(c => {
+                    const l = document.createElement('label'); l.style.cssText = 'display:flex;gap:8px;align-items:center;padding:6px 0;';
+                    const x = document.createElement('input'); x.type = 'checkbox'; x.checked = !!(akses.kelas || {})[c.id];
+                    x.onchange = () => { akses.kelas = akses.kelas || {}; if (x.checked) akses.kelas[c.id] = true; else delete akses.kelas[c.id]; simpanAkses(); };
+                    const n = document.createElement('span'); n.textContent = c.name; l.append(x, n); w.appendChild(l);
+                });
+            }
+            async function simpanAkses() { terapkanAkses(); if (!(await tulis('app_settings', 'PATCH', { akses_tamu: akses }))) gagal(); }
+            async function muatGuru() {
+                if (!isGuruMode) { document.body.classList.remove('boleh-reset'); return; }
+                try {
+                    akses = (await baca('app_settings/akses_tamu')) || { aktif: false, kelas: {} };
+                    terapkanAkses();
+                    if (!tamu()) {
+                        const log = Object.values((await baca('app_settings/log_tamu')) || {}).sort((a, b) => b.t - a.t).slice(0, 20);
+                        const w = $('log-tamu'); w.innerHTML = log.length ? '' : 'Belum ada aktivitas.';
+                        log.forEach(x => { const d = document.createElement('div'); d.textContent = new Date(x.t).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) + ' • Guru tamu ' + x.teks; w.appendChild(d); });
+                    }
+                } catch (e) {}
+            }
+            async function muatUmum() {
+                try {
+                    const d = await baca('app_settings/pengumuman'); const teks = (d && d.teks) || '';
+                    document.querySelectorAll('.umum-banner').forEach(el => { el.textContent = teks ? '📢 ' + teks : ''; el.style.display = teks ? 'block' : 'none'; });
+                    const i = $('umum-teks'); if (document.activeElement !== i && !i.dataset.dirty) i.value = teks;
+                } catch (e) {}
+            }
+            $('btnAksesTamu').onclick = () => { akses.aktif = !akses.aktif; simpanAkses(); };
+            $('attendance-class-filter').addEventListener('change', () => setTimeout(terapkanAkses, 0));
+            $('btnTamuReset').onclick = async () => {
+                const id = $('attendance-class-filter').value;
+                const nama = presentStudentsQuiz.filter(k => k.startsWith(id + '::')).map(k => k.slice(id.length + 2));
+                if (!nama.length) { alert('ℹ️ Belum ada siswa yang hadir di kelas ini.'); return; }
+                if (!(await konfirmasi(`Reset absensi kuis ${getClassName(id)} (${nama.length} siswa)?`))) return;
+                for (const n of nama) await resetSingleStudent(id, n);
+                window.catatTamu('mereset absensi kuis ' + getClassName(id));
+                alert('✅ Absensi kuis kelas ini direset.');
+            };
+            $('btnHapusLog').onclick = async () => { if (await konfirmasi('Hapus semua catatan aktivitas guru tamu?')) { if (await tulis('app_settings/log_tamu', 'DELETE', null)) muatGuru(); else gagal(); } };
+            $('umum-teks').oninput = (e) => { e.target.dataset.dirty = '1'; };
+            $('btnUmum').onclick = async () => {
+                if (await tulis('app_settings', 'PATCH', { pengumuman: { teks: $('umum-teks').value.trim() } })) { delete $('umum-teks').dataset.dirty; const isi = $('umum-teks').value.trim(); window.catatTamu(isi ? 'mengubah pengumuman: "' + isi.slice(0, 80) + '"' : 'menghapus pengumuman'); muatUmum(); alert('✅ Pengumuman tersimpan.'); } else gagal();
+            };
+            const BAGIAN = ['kelas', 'soal_custom', 'app_settings', 'cbt_tka_questions', 'cbt_tka_token'];
+            $('btnCadang').onclick = async () => {
+                try {
+                    const isi = await Promise.all(BAGIAN.map(baca));
+                    const data = { cadangan: 'game-tka' }; BAGIAN.forEach((n, i) => { data[n] = isi[i]; });
+                    downloadJsonFile(JSON.stringify(data), `cadangan_game_tka_${getTodayDateString()}.json`);
+                } catch (e) { alert('❌ Cadangan gagal dibuat. Periksa internet Anda.'); }
+            };
+            $('btnPulih').onclick = () => $('filePulih').click();
+            $('filePulih').onchange = async (e) => {
+                const berkas = e.target.files[0]; e.target.value = '';
+                if (!berkas) return;
+                let data = null; try { data = JSON.parse(await berkas.text()); } catch (x) {}
+                if (!data || data.cadangan !== 'game-tka') { alert('❌ Ini bukan file cadangan aplikasi ini.'); return; }
+                if (!(await konfirmasi('Pulihkan data dari cadangan ini? Kelas, siswa, soal, dan pengaturan yang sekarang akan diganti.', { ya: 'Ya, pulihkan', bahaya: true }))) return;
+                let ok = true;
+                for (const n of BAGIAN) if (data[n] !== null && data[n] !== undefined) ok = (await tulis(n, n === 'app_settings' ? 'PATCH' : 'PUT', data[n])) && ok;
+                if (ok) { alert('✅ Data dipulihkan. Halaman dimuat ulang.'); setTimeout(() => location.reload(), 1800); } else gagal();
+            };
+            window.addEventListener('load', muatUmum);
+            setInterval(() => { muatGuru(); muatUmum(); }, 15000);
+            new MutationObserver(() => setTimeout(muatGuru, 1500)).observe($('btn-guru') ? $('attendance-panel').parentElement : document.body, { attributes: true, attributeFilter: ['style'] });
+            document.addEventListener('click', (e) => { if (e.target.closest('#btn-submit-guru')) setTimeout(muatGuru, 2500); });
         })();
         window.renderChipMapel = renderMapel;
         function pilihMapelKuis(nama) {
@@ -1647,6 +1754,25 @@ Materi yang ingin dibuat: [TULIS MATERI ANDA DI SINI, CONTOH: Bahasa Indonesia K
             });
         }
 
+        document.getElementById('addBulkStudentsBtn').onclick = () => {
+            const kotak = document.getElementById('bulk-student-names');
+            const c = getClassById(editingClassId);
+            if (!c) { alert("❌ Kelas tidak ditemukan."); return; }
+            if (!c.students) c.students = [];
+            const sudah = new Set(c.students);
+            let tambah = 0, lewat = 0;
+            kotak.value.split(/\r?\n/).forEach(baris => {
+                const nama = baris.replace(/^\s*\d+[\.\)\-]?\s*/, '').trim().toUpperCase();
+                if (!nama) return;
+                if (sudah.has(nama)) { lewat++; return; }
+                sudah.add(nama); c.students.push(nama); tambah++;
+            });
+            if (!tambah) { alert("⚠️ Tidak ada nama baru untuk ditambahkan." + (lewat ? "\n" + lewat + " nama sudah ada di kelas ini." : "")); return; }
+            kotak.value = '';
+            renderEditStudentList();
+            saveClassesToFirebase();
+            alert("✅ " + tambah + " siswa ditambahkan." + (lewat ? "\n" + lewat + " nama dilewati karena sudah ada." : ""));
+        };
         document.getElementById('addStudentBtn').onclick = () => {
             const input = document.getElementById('new-student-name');
             const name = input.value.trim().toUpperCase();
@@ -2549,7 +2675,7 @@ Materi yang ingin dibuat: [TULIS MATERI ANDA DI SINI, CONTOH: Bahasa Indonesia K
                 if (!name) return; 
                 const li = document.createElement('li'); li.innerHTML = `<span class="name">✅ ${name}</span>`;
                 const btn = document.createElement('button'); btn.className = 'reset-one-btn'; btn.innerText = "🔄 Reset";
-                btn.onclick = async () => { if (await konfirmasi(`Buka kunci kuis untuk "${name}"?`, { ya: 'Ya, buka kunci', bahaya: false })) resetSingleStudent(filterClassId, name); };
+                btn.onclick = async () => { if (await konfirmasi(`Buka kunci kuis untuk "${name}"?`, { ya: 'Ya, buka kunci', bahaya: false })) { catatTamu('mereset absensi kuis ' + name + ' (' + getClassName(filterClassId) + ')'); resetSingleStudent(filterClassId, name); } };
                 li.appendChild(btn); attendanceManageList.appendChild(li);
             });
         }
@@ -2771,13 +2897,48 @@ Materi yang ingin dibuat: [TULIS MATERI ANDA DI SINI, CONTOH: Bahasa Indonesia K
             ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
         }
 
+        let kunciLayar = null;
+        let sedangMeminta = false, sudahInfoLayar = false;
+        async function nyalakanLayar() {
+            if (kunciLayar || sedangMeminta || document.hidden) return;
+            sedangMeminta = true;
+            try {
+                kunciLayar = await navigator.wakeLock.request('screen');
+                kunciLayar.addEventListener('release', () => { kunciLayar = null; });
+            } catch (e) {
+                // beri tahu sekali saja, setelah siswa menyentuh layar
+                if (!sudahInfoLayar && navigator.userActivation && navigator.userActivation.hasBeenActive && window.notifToast) {
+                    sudahInfoLayar = true;
+                    window.notifToast('Browser ini tidak bisa menahan layar tetap menyala. Matikan hemat baterai atau perpanjang waktu layar mati di Setelan HP.', '🔅');
+                }
+            }
+            sedangMeminta = false;
+        }
+        window.addEventListener('load', nyalakanLayar);
+        document.addEventListener('pointerdown', nyalakanLayar);
+        function matikanKunciLayar() { if (kunciLayar) { kunciLayar.release().catch(() => {}); kunciLayar = null; } }
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) nyalakanLayar(); });
+        let pilihanLayarPenuh = null;
+        try { pilihanLayarPenuh = localStorage.getItem('game_v32_layar_penuh'); } catch (e) {}
+        window.addEventListener('load', () => {
+            if (pilihanLayarPenuh) return;
+            setTimeout(async () => {
+                const ya = await konfirmasi('Gunakan layar penuh saat mengerjakan soal?\nTampilan jadi lebih lega, dan layar HP tetap menyala selama ujian.', { ya: 'Ya, layar penuh', batal: 'Tidak', bahaya: false });
+                pilihanLayarPenuh = ya ? 'ya' : 'tidak';
+                try { localStorage.setItem('game_v32_layar_penuh', pilihanLayarPenuh); } catch (e) {}
+            }, 900);
+        });
         function masukLayarPenuh() {
+            document.body.classList.add('sedang-ujian');
+            nyalakanLayar();
+            if (pilihanLayarPenuh !== 'ya') return;
             const el = document.documentElement;
             const minta = el.requestFullscreen || el.webkitRequestFullscreen;
             if (!minta || document.fullscreenElement || document.webkitFullscreenElement) return;
             try { const p = minta.call(el); if (p) p.catch(() => {}); } catch (e) {}
         }
         function keluarLayarPenuh() {
+            document.body.classList.remove('sedang-ujian');
             const tutup = document.exitFullscreen || document.webkitExitFullscreen;
             if (!tutup || !(document.fullscreenElement || document.webkitFullscreenElement)) return;
             try { const p = tutup.call(document); if (p) p.catch(() => {}); } catch (e) {}
@@ -4079,7 +4240,8 @@ function cbt_checkSavedSession() {
         function cbt_startNewExam() {
             const nameInput = document.getElementById('studentName').value.trim();
             const classInput = document.getElementById('studentClass').value.trim();
-            const durationMinutes = parseInt(document.getElementById('examDuration').value, 10) || 60;
+            examState.urutan = null;
+            const durationMinutes = cbtJadwal.durasi || parseInt(document.getElementById('examDuration').value, 10) || 60;
 
             if (!nameInput) {
                 cbt_showModal('Perhatian', 'Silakan pilih <b>Nama Siswa</b> terlebih dahulu sebelum memulai ujian.');
@@ -4118,6 +4280,7 @@ function cbt_checkSavedSession() {
         }
 
         function cbt_enterExamScreen() {
+            cbt_susunSoal();
             if (window.masukLayarPenuh) window.masukLayarPenuh();
             document.getElementById('loginScreen').classList.add('hidden');
             document.getElementById('resultScreen').classList.add('hidden');
@@ -4144,6 +4307,7 @@ function cbt_checkSavedSession() {
                     return;
                 }
                 examState.remainingSeconds--;
+                if ((examState.remainingSeconds === 300 || examState.remainingSeconds === 60) && window.notifToast) window.notifToast('Sisa waktu ' + (examState.remainingSeconds / 60) + ' menit', '⏰');
                 cbt_updateTimerUI();
                 if (examState.remainingSeconds % 5 === 0) {
                     cbt_saveStateToLocal();
@@ -4169,7 +4333,7 @@ function cbt_checkSavedSession() {
             examState.currentIndex = index;
             const q = questionsData[index];
 
-            document.getElementById('currentQNum').textContent = q.id;
+            document.getElementById('currentQNum').textContent = index + 1;
             document.getElementById('qLevelBadge').textContent = q.level;
             document.getElementById('qTopicBadge').textContent = q.topic;
 
@@ -4408,7 +4572,7 @@ function cbt_checkSavedSession() {
 
                 const btn = document.createElement('button');
                 btn.type = 'button';
-                btn.textContent = q.id;
+                btn.textContent = questionsData.indexOf(q) + 1;
                 btn.onclick = () => cbt_renderQuestion(idx);
                 btn.className = `h-9 rounded-lg border text-xs sm:text-sm transition flex items-center justify-center ${colorClass}`;
                 grid.appendChild(btn);
@@ -4527,40 +4691,73 @@ function cbt_checkSavedSession() {
             return '-';
         }
 
+        function cbt_rapikanLangkah(teks) {
+            const t = String(teks).trim();
+            const posisi = [];
+            let dari = 0;
+            for (let n = 1; n <= 30; n++) {
+                const re = new RegExp('(^|\\s|<br\\s*/?>)' + n + '[.)]\\s', 'g'); re.lastIndex = dari;
+                const m = re.exec(t);
+                if (!m) break;
+                posisi.push([m.index, m.index + m[0].length]); dari = m.index + m[0].length;
+            }
+            const baris = (x) => x.trim().replace(/\n+/g, '<br>');
+            if (posisi.length < 2) return baris(t);
+            const langkah = posisi.map((p, i) => baris(t.slice(p[1], i + 1 < posisi.length ? posisi[i + 1][0] : t.length).replace(/<br\s*\/?>\s*$/, '')));
+            return baris(t.slice(0, posisi[0][0])) + '<ol style="list-style:decimal;padding-left:20px;margin:0;">' + langkah.map(l => '<li style="margin-bottom:6px;">' + l + '</li>').join('') + '</ol>';
+        }
         function cbt_renderReviewList() {
             const container = document.getElementById('reviewContainer');
             container.innerHTML = '';
-
-            questionsData.forEach((q, idx) => {
-                const isCorrect = cbt_checkAnswerCorrectness(idx);
-                const card = document.createElement('div');
-                card.className = `p-4 rounded-xl border ${
-                    isCorrect ? 'border-emerald-200 bg-emerald-50/40' : 'border-rose-200 bg-rose-50/40'
-                }`;
-
-                card.innerHTML = `
-                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-                        <div class="flex items-center gap-2">
-                            <span class="font-bold text-sm px-2.5 py-0.5 rounded-lg ${
-                                isCorrect ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'
-                            }">No. ${q.id} (${isCorrect ? 'Benar' : 'Salah'})</span>
-                            <span class="text-xs font-semibold text-slate-600">${q.topic} • ${q.level}</span>
-                        </div>
+            if (!cbt_bolehBahas()) { container.innerHTML = '<p class="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-4 text-center">Pembahasan belum dibuka oleh guru.</p>'; return; }
+            let aktif = 0, hanyaSalah = false;
+            const bar = document.createElement('div'); bar.className = 'flex items-center gap-2 mb-3';
+            const grid = document.createElement('div'); grid.className = 'grid grid-cols-8 gap-1.5';
+            const detail = document.createElement('div'); detail.className = 'mt-4';
+            container.append(bar, grid, detail);
+            function gambar(gulir) {
+                bar.innerHTML = '';
+                [['Semua', false], ['Salah saja', true]].forEach(([teks, nilai]) => {
+                    const t = document.createElement('button'); t.type = 'button'; t.textContent = teks;
+                    t.className = 'px-3 py-1 rounded-full text-xs font-semibold border ' + (hanyaSalah === nilai ? 'bg-blue-700 text-white border-blue-700' : 'bg-white text-slate-700 border-slate-300');
+                    t.onclick = () => { hanyaSalah = nilai; gambar(false); };
+                    bar.appendChild(t);
+                });
+                grid.innerHTML = '';
+                questionsData.forEach((q, idx) => {
+                    const benar = cbt_checkAnswerCorrectness(idx);
+                    if (hanyaSalah && benar) return;
+                    const n = document.createElement('button'); n.type = 'button'; n.textContent = idx + 1;
+                    n.className = 'py-2 rounded-lg text-sm font-semibold border ' + (benar ? 'bg-emerald-100 border-emerald-300 text-emerald-800' : 'bg-rose-100 border-rose-300 text-rose-800') + (idx === aktif ? ' ring-2 ring-blue-600' : '');
+                    n.onclick = () => { aktif = idx; gambar(true); };
+                    grid.appendChild(n);
+                });
+                const q = questionsData[aktif], idx = aktif, benar = cbt_checkAnswerCorrectness(idx);
+                const bacaan = q.stimulus ? `<div class="bg-slate-50 border-l-4 border-blue-600 p-3 rounded-r-lg text-slate-700 text-xs sm:text-sm mb-2">${q.stimulus}</div>` : '';
+                const teksBahas = q.explanation || q.pembahasan;
+                const bahas = teksBahas ? `<div class="mt-3 bg-blue-50 border-l-4 border-blue-600 p-3 rounded-r-lg text-xs sm:text-sm text-blue-900 leading-relaxed"><div class="font-bold mb-1">Cara mengerjakan</div>${cbt_rapikanLangkah(teksBahas)}</div>` : '';
+                detail.className = 'mt-4 p-4 rounded-xl border ' + (benar ? 'border-emerald-200 bg-emerald-50/40' : 'border-rose-200 bg-rose-50/40');
+                detail.innerHTML = `
+                    <div class="flex flex-wrap items-center gap-2 mb-2">
+                        <span class="font-bold text-sm px-2.5 py-0.5 rounded-lg ${benar ? 'bg-emerald-600 text-white' : 'bg-rose-600 text-white'}">No. ${idx + 1} (${benar ? 'Benar' : 'Salah'})</span>
+                        <span class="text-xs font-semibold text-slate-600">${q.topic} • ${q.level}</span>
                     </div>
+                    ${bacaan}
                     <p class="text-sm font-semibold text-slate-800 mb-2">${q.question}</p>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs sm:text-sm bg-white p-3 rounded-lg border border-slate-200">
-                        <div>
-                            <span class="text-slate-500 font-semibold block mb-1">Jawaban Anda:</span>
-                            <div class="${isCorrect ? 'text-emerald-700' : 'text-rose-700'}">${cbt_formatAnswerText(q, examState.answers[idx])}</div>
-                        </div>
-                        <div>
-                            <span class="text-slate-500 font-semibold block mb-1">Kunci Jawaban Benar:</span>
-                            <div class="text-emerald-800">${cbt_formatAnswerText(q, q.answer)}</div>
-                        </div>
+                        <div><span class="text-slate-500 font-semibold block mb-1">Jawaban Anda:</span><div class="${benar ? 'text-emerald-700' : 'text-rose-700'}">${cbt_formatAnswerText(q, examState.answers[idx])}</div></div>
+                        <div><span class="text-slate-500 font-semibold block mb-1">Kunci Jawaban Benar:</span><div class="text-emerald-800">${cbt_formatAnswerText(q, q.answer)}</div></div>
                     </div>
-                `;
-                container.appendChild(card);
-            });
+                    ${bahas}
+                    <div class="flex justify-between mt-3">
+                        <button type="button" id="bahasSebelumnya" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold">← Sebelumnya</button>
+                        <button type="button" id="bahasBerikutnya" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold">Berikutnya →</button>
+                    </div>`;
+                detail.querySelector('#bahasSebelumnya').onclick = () => { aktif = Math.max(0, aktif - 1); gambar(true); };
+                detail.querySelector('#bahasBerikutnya').onclick = () => { aktif = Math.min(questionsData.length - 1, aktif + 1); gambar(true); };
+                if (gulir) detail.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+            if (questionsData.length) gambar(false);
         }
 
         // ==================== EKSPOR LAPORAN OFFLINE (.TXT) ====================
@@ -4571,7 +4768,7 @@ function cbt_checkSavedSession() {
             const pred = document.getElementById('predicateDisplay').textContent;
 
             let content = `=====================================================\n`;
-            content += `LAPORAN HASIL UJIAN TKA BAHASA INDONESIA SD (HOTS)\n`;
+            content += `LAPORAN HASIL UJIAN TKA ${(window.cbt_getMapel ? window.cbt_getMapel() : 'Bahasa Indonesia').toUpperCase()} SD (HOTS)\n`;
             content += `=====================================================\n`;
             content += `Nama Peserta : ${examState.studentName}\n`;
             content += `Kelas/Sekolah: ${examState.studentClass}\n`;
@@ -4582,7 +4779,7 @@ function cbt_checkSavedSession() {
 
             questionsData.forEach((q, idx) => {
                 const status = cbt_checkAnswerCorrectness(idx) ? 'BENAR' : 'SALAH';
-                content += `Soal No. ${q.id} [${q.level} - ${q.topic}] -> ${status}\n`;
+                content += `Soal No. ${questionsData.indexOf(q) + 1} [${q.level} - ${q.topic}] -> ${status}\n`;
             });
 
             const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
@@ -4637,7 +4834,26 @@ function cbt_checkSavedSession() {
         let cbtRecords = {};
         let cbtToken = localStorage.getItem('game_v32_cbt_token') || 'TKA2026';
         let cbtIsMutating = false;
-        const cbtRecordKey = (classId, name) => `${classId}::${name}`;
+        const cbtRecordKey = (classId, name) => `${classId}::${name}::${kodeMapel(cbtInfo.mapel)}`;
+        function cbt_antri(key, entry) {
+            try {
+                const a = JSON.parse(localStorage.getItem('game_v32_cbt_antrian') || '[]').filter(x => x.key !== key);
+                a.push({ key, entry }); localStorage.setItem('game_v32_cbt_antrian', JSON.stringify(a));
+            } catch (e) {}
+            if (window.notifToast) window.notifToast('Hasil tersimpan di HP dan akan dikirim saat internet kembali', '📡');
+        }
+        async function cbt_kirimAntrian() {
+            let a = [];
+            try { a = JSON.parse(localStorage.getItem('game_v32_cbt_antrian') || '[]'); } catch (e) {}
+            if (!a.length) return;
+            const sisa = [];
+            for (const x of a) { if (!(await cbt_writeRemote(`cbt_tka_results/${cbtEncodeKey(x.key)}.json`, x.entry))) sisa.push(x); }
+            try { localStorage.setItem('game_v32_cbt_antrian', JSON.stringify(sisa)); } catch (e) {}
+            if (a.length > sisa.length && window.notifToast) window.notifToast('Hasil ujian yang tertunda sudah terkirim', '✅');
+        }
+        window.addEventListener('online', cbt_kirimAntrian);
+        setInterval(cbt_kirimAntrian, 30000);
+        setTimeout(cbt_kirimAntrian, 4000);
         const cbtEncodeKey = (key) => encodeURIComponent(key).replace(/\./g, '%2E');
         async function cbt_readRemote(path) {
             try { const r = await fetch(window.firebaseURL + path, {cache:'no-store'}); if (r.ok) return { ok: true, data: await r.json() }; } catch(e) {}
@@ -4659,8 +4875,145 @@ function cbt_checkSavedSession() {
             try { localStorage.setItem('game_v32_cbt_results', JSON.stringify(cbtRecords)); } catch(e) {}
             cbt_renderStudentDropdown(); cbt_renderRanking(); cbt_renderAdminStatus();
         }
+        let cbtJadwal = { durasi: 0, buka: '', tutup: '', bahas: 'otomatis' };
+        function cbt_terapkanJadwal() {
+            const g = (id) => document.getElementById(id);
+            const acak = g('cbt-acak-input');
+            if (acak) { acak.onchange = () => { acak.dataset.dirty = '1'; }; if (!acak.dataset.dirty) acak.checked = !!cbtJadwal.acak; }
+            const grup = g('examDuration') && g('examDuration').parentElement;
+            if (grup) grup.style.display = cbtJadwal.durasi ? 'none' : '';
+            [['cbt-durasi-input', cbtJadwal.durasi || ''], ['cbt-buka-input', cbtJadwal.buka], ['cbt-tutup-input', cbtJadwal.tutup], ['cbt-bahas-select', cbtJadwal.bahas]].forEach(([id, v]) => {
+                const el = g(id);
+                if (!el) return;
+                el.oninput = el.onchange = () => { el.dataset.dirty = '1'; };
+                if (!el.dataset.dirty && document.activeElement !== el) el.value = v;
+            });
+        }
+        function cbt_susunSoal() {
+            if (!examState.urutan && cbtJadwal.acak && Object.values(examState.answers || {}).every(v => v === null || v === undefined || (Array.isArray(v) && v.every(x => x === null || x === undefined)))) {
+                const a = questionsData.map(q => q.id);
+                for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+                examState.urutan = a;
+            }
+            const u = examState.urutan;
+            questionsData.sort((x, y) => u ? u.indexOf(x.id) - u.indexOf(y.id) : x.id - y.id);
+        }
+        async function cbt_muatJadwal() {
+            const res = await cbt_readRemote('app_settings/cbt_jadwal.json');
+            if (res.ok && res.data) { cbtJadwal = { durasi: Number(res.data.durasi) || 0, buka: res.data.buka || '', tutup: res.data.tutup || '', bahas: res.data.bahas || 'otomatis', acak: !!res.data.acak }; try { localStorage.setItem('game_v32_cbt_jadwal', JSON.stringify(cbtJadwal)); } catch (e) {} }
+            else if (!res.ok) { try { const l = JSON.parse(localStorage.getItem('game_v32_cbt_jadwal') || 'null'); if (l) cbtJadwal = l; } catch (e) {} }
+            cbt_terapkanJadwal();
+        }
+        async function cbt_simpanJadwal() {
+            const g = (id) => document.getElementById(id);
+            const data = { durasi: Math.min(180, Math.max(0, parseInt(g('cbt-durasi-input').value, 10) || 0)), buka: g('cbt-buka-input').value, tutup: g('cbt-tutup-input').value, bahas: g('cbt-bahas-select').value, acak: g('cbt-acak-input').checked };
+            if (data.buka && data.tutup && new Date(data.tutup) <= new Date(data.buka)) { alert('⚠️ Jam ditutup harus setelah jam dibuka.'); return; }
+            cbtJadwal = data; try { localStorage.setItem('game_v32_cbt_jadwal', JSON.stringify(data)); } catch (e) {}
+            let ok = false, sebab = 'tidak ada koneksi';
+            try { const r = await fetch(window.firebaseURL + 'app_settings.json', { method: 'PATCH', body: JSON.stringify({ cbt_jadwal: data }) }); ok = r.ok; sebab = 'HTTP ' + r.status; } catch (e) {}
+            ['cbt-durasi-input', 'cbt-buka-input', 'cbt-tutup-input', 'cbt-bahas-select', 'cbt-acak-input'].forEach(id => delete g(id).dataset.dirty);
+            cbt_terapkanJadwal();
+            alert(ok ? '✅ Jadwal, durasi, dan pengaturan pembahasan tersimpan.' : '⚠️ Tersimpan di HP ini saja (' + sebab + '). Periksa internet atau Rules Firebase.');
+        }
+        function cbt_bolehBahas() {
+            const m = cbtJadwal.bahas || 'otomatis';
+            if (m === 'otomatis') return true;
+            return m === 'setelahTutup' && !!cbtJadwal.tutup && Date.now() >= new Date(cbtJadwal.tutup).getTime();
+        }
         let cbtInfo = { mapel: 'Bahasa Indonesia', sambutan: 'Aplikasi ini berjalan 100% offline. Jawaban Anda tersimpan otomatis di perangkat ini.' };
         window.cbt_getMapel = () => cbtInfo.mapel;
+        function cbt_kirimProgres(selesai) {
+            const nama = examState.studentName, kelas = examState.studentClass;
+            if (!nama) return;
+            const terjawab = Object.values(examState.answers || {}).filter(v => Array.isArray(v) ? v.some(x => x !== null && x !== undefined) : v !== null && v !== undefined).length;
+            cbt_writeRemote(`app_settings/progres_tka/${cbtEncodeKey(kelas + '::' + nama + '::' + kodeMapel(cbtInfo.mapel))}.json`, { nama, kelas, mapel: cbtInfo.mapel, terjawab, total: questionsData.length, t: Date.now(), selesai: !!selesai });
+        }
+        setInterval(() => { if (document.body.classList.contains('cbt-ujian')) cbt_kirimProgres(false); }, 20000);
+        (function () {
+            const panel = document.getElementById('cbt-admin-panel');
+            if (!panel) return;
+            const tombol = (id, t, w) => `<button type="button" class="action-btn" id="${id}" style="background:${w};color:#fff;font-size:13px;width:100%;margin:4px 0;">${t}</button>`;
+            panel.insertAdjacentHTML('beforeend', `<div class="tamu-boleh" style="border-top:2px dashed #555;margin-top:14px;padding-top:10px;text-align:left;">
+                <b>📊 Analisis & Pantau Ujian</b><p style="font-size:12px;color:#aaa;margin:4px 0;">Mengikuti mapel yang sedang aktif.</p>
+                <select id="an-kelas" style="width:100%;padding:10px;margin-bottom:4px;background:#111;color:#fff;border:2px solid #888;border-radius:6px;font-size:14px;"></select>
+                ${tombol('an-analisis', 'Tampilkan analisis hasil', '#8b5cf6')}${tombol('an-pantau', 'Pantau ujian langsung', '#0ea5e9')}<div id="an-hasil" style="font-size:13px;"></div></div>`);
+            const sel = document.getElementById('an-kelas'), out = document.getElementById('an-hasil');
+            const isiKelas = () => { const v = sel.value; sel.innerHTML = ''; classList.forEach(c => sel.add(new Option(c.name, c.id))); if (v) sel.value = v; };
+            sel.onfocus = isiKelas; setTimeout(isiKelas, 3000);
+            const baris = (teks, warna, tebal) => { const d = document.createElement('div'); d.textContent = teks; d.style.cssText = `padding:5px 0;border-bottom:1px solid #444;color:${warna || '#eee'};font-weight:${tebal ? 700 : 400};`; out.appendChild(d); };
+            const cocok = (x, kelas) => x && x.mapel === cbtInfo.mapel && (x.classId === sel.value || x.kelas === kelas || x.className === kelas);
+            let pantauId = null;
+            document.getElementById('an-analisis').onclick = async () => {
+                clearInterval(pantauId); if (!sel.value) isiKelas();
+                const res = await cbt_readRemote('cbt_tka_results.json');
+                out.innerHTML = '';
+                if (!res.ok) { baris('Gagal mengambil data. Periksa internet.', '#f87171'); return; }
+                const kelas = getClassName(sel.value);
+                const data = Object.values(res.data || {}).filter(x => cocok(x, kelas) && x.rinci);
+                if (!data.length) { baris('Belum ada hasil yang bisa dianalisis untuk kelas dan mapel ini.'); return; }
+                const soal = {}, materi = {};
+                data.forEach(x => Object.values(x.rinci).forEach(r => {
+                    const q = soal[r.n] || (soal[r.n] = { n: r.n, t: r.t, salah: 0, total: 0, pilih: {} });
+                    q.total++; if (!r.b) { q.salah++; if (r.p) q.pilih[r.p] = (q.pilih[r.p] || 0) + 1; }
+                    const m = materi[r.t] || (materi[r.t] = { salah: 0, total: 0 }); m.total++; if (!r.b) m.salah++;
+                }));
+                const persen = (a) => Math.round(a.salah / a.total * 100);
+                const warna = (p) => p >= 40 ? '#f87171' : p >= 25 ? '#fbbf24' : '#4ade80';
+                baris(`${data.length} peserta selesai` + (data.length < 5 ? ' (masih sedikit, persentase belum kuat)' : ''), '#aaa');
+                baris('Soal paling banyak salah', '#c4b5fd', true);
+                Object.values(soal).sort((a, b) => persen(b) - persen(a)).slice(0, 10).forEach(q => {
+                    const top = Object.entries(q.pilih).sort((a, b) => b[1] - a[1])[0];
+                    baris(`No. ${q.n}: ${persen(q)}% salah (${q.t})` + (top ? ` • salah terbanyak "${top[0]}" (${top[1]} siswa)` : ''), warna(persen(q)));
+                });
+                baris('Per materi', '#c4b5fd', true);
+                const urut = Object.entries(materi).sort((a, b) => persen(b[1]) - persen(a[1]));
+                urut.forEach(([t, m]) => baris(`${t}: ${persen(m)}% salah`, warna(persen(m))));
+                const ulang = urut.filter(([, m]) => persen(m) >= 40).map(([t]) => t);
+                baris(ulang.length ? `Kesimpulan: ulangi materi ${ulang.join(', ')}, lalu beri latihan dengan soal yang berbeda.` : 'Kesimpulan: pemahaman kelas sudah baik.', '#93c5fd', true);
+                if (ulang.length) {
+                    const b = document.createElement('button'); b.type = 'button'; b.className = 'action-btn'; b.textContent = 'Salin permintaan soal latihan ke AI';
+                    b.style.cssText = 'background:#f59e0b;color:#fff;width:100%;margin-top:6px;';
+                    b.onclick = async () => {
+                        const p = `Buatkan 10 soal latihan HOTS baru ${cbtInfo.mapel} SD untuk materi: ${ulang.join(', ')}. Keluarkan hanya array JSON dengan field id, type ("PG"), level, topic, stimulus, question, options (4 pilihan), answer (indeks mulai 0), explanation (langkah bernomor).`;
+                        try { await navigator.clipboard.writeText(p); alert('✅ Permintaan disalin. Tempel ke AI.'); } catch (e) { alert(p); }
+                    };
+                    out.appendChild(b);
+                }
+            };
+            document.getElementById('an-pantau').onclick = () => {
+                clearInterval(pantauId); if (!sel.value) isiKelas();
+                const muat = async () => {
+                    if (!panel.offsetParent) { clearInterval(pantauId); return; }
+                    const res = await cbt_readRemote('app_settings/progres_tka.json');
+                    out.innerHTML = '';
+                    if (!res.ok) { baris('Gagal mengambil data. Periksa internet.', '#f87171'); return; }
+                    const c = getClassById(sel.value); if (!c) return;
+                    const data = Object.values(res.data || {}).filter(x => cocok(x, c.name));
+                    baris('Diperbarui otomatis tiap 15 detik', '#aaa');
+                    (c.students || []).forEach(n => {
+                        const x = data.find(d => d.nama === n);
+                        if (!x) baris(`${n}: belum mulai`, '#999');
+                        else if (x.selesai) baris(`${n}: selesai ✅`, '#4ade80');
+                        else baris(`${n}: ${x.terjawab}/${x.total} terjawab` + (Date.now() - x.t > 90000 ? ' • tidak aktif' : ''), Date.now() - x.t > 90000 ? '#fbbf24' : '#93c5fd');
+                    });
+                };
+                muat(); pantauId = setInterval(muat, 15000);
+            };
+        })();
+        (function () {
+            const q = document.getElementById('questionContainer');
+            if (!q || !q.parentNode) return;
+            const skala = [1, 1.15, 1.3]; let i = 0;
+            try { i = Math.min(2, Math.max(0, parseInt(localStorage.getItem('game_v32_huruf') || '0', 10) || 0)); } catch (e) {}
+            const bar = document.createElement('div'); bar.style.cssText = 'display:flex;justify-content:flex-end;gap:6px;margin-bottom:6px;';
+            const atur = (n) => { i = Math.min(2, Math.max(0, n)); q.style.zoom = skala[i]; try { localStorage.setItem('game_v32_huruf', String(i)); } catch (e) {} };
+            [['A−', -1], ['A+', 1]].forEach(([t, d]) => {
+                const b = document.createElement('button'); b.type = 'button'; b.textContent = t;
+                b.style.cssText = 'padding:4px 12px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-weight:700;font-size:13px;';
+                b.onclick = () => atur(i + d); bar.appendChild(b);
+            });
+            q.parentNode.insertBefore(bar, q); atur(i);
+        })();
         // Judul header: muat satu baris dengan huruf mengecil (minimal 13px); jika tetap tidak muat, pecah dan "(HOTS C4–C6)" tetap utuh
         (function () {
             const h = document.getElementById('cbtJudul');
@@ -4737,6 +5090,7 @@ function cbt_checkSavedSession() {
             }
             if (!onlyRecords) {
                 await cbt_muatInfo();
+                await cbt_muatJadwal();
                 const resToken = await cbt_readRemote('cbt_tka_token.json');
                 if (resToken.ok && typeof resToken.data === 'string' && resToken.data) cbtToken = resToken.data;
                 localStorage.setItem('game_v32_cbt_token', cbtToken);
@@ -4784,6 +5138,9 @@ function cbt_checkSavedSession() {
             const ctx = window.cbt_getGameContext ? window.cbt_getGameContext() : null;
             if (!ctx) { cbt_showModal('Kelas belum dipilih','Silakan kembali dan pilih kelas terlebih dahulu.'); return false; }
             if (!token || token !== cbtToken) { cbt_showModal('Token tidak sesuai','Token ujian yang dimasukkan salah. Silakan tanyakan token kepada guru.'); return false; }
+            const fmt = (t) => new Date(t).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+            if (cbtJadwal.buka && Date.now() < new Date(cbtJadwal.buka).getTime()) { cbt_showModal('Ujian belum dibuka', 'Ujian dibuka pada ' + fmt(cbtJadwal.buka) + '. Silakan kembali pada waktu tersebut.'); return false; }
+            if (cbtJadwal.tutup && Date.now() > new Date(cbtJadwal.tutup).getTime()) { cbt_showModal('Ujian sudah ditutup', 'Waktu ujian berakhir pada ' + fmt(cbtJadwal.tutup) + '. Hubungi guru jika perlu.'); return false; }
             if (window.ac_isLocked && window.ac_isLocked(ctx.classId, name, 'Simulasi TKA')) {
                 cbt_showModal('Akun Terkunci (Pelanggaran)','Siswa ini telah melakukan 2x pelanggaran keluar dari jendela ujian. Hubungi guru untuk mereset akun terlebih dahulu.');
                 cbt_renderStudentDropdown();
@@ -4801,9 +5158,10 @@ function cbt_checkSavedSession() {
                 if (existingRes.ok && existingRes.data) {
                     cbtRecords[key] = existingRes.data;
                 } else if (!cbtRecords[key]) {
-                    const entry = {classId:ctx.classId,className:ctx.className,nama:name,skor:score,benar:correct,salah:wrong,predikat:predicate,tanggal:new Date().toISOString()};
+                    cbt_kirimProgres(true);
+                const entry = {rinci:questionsData.map((q,i)=>({n:q.id,t:q.topic||'Lainnya',b:cbt_checkAnswerCorrectness(i)?1:0,p:(q.type==='PG'&&q.options&&examState.answers[i]!=null)?String(q.options[examState.answers[i]]||''):''})),mapel:cbtInfo.mapel,classId:ctx.classId,className:ctx.className,nama:name,skor:score,benar:correct,salah:wrong,predikat:predicate,tanggal:new Date().toISOString()};
                     cbtRecords[key] = entry;
-                    await cbt_writeRemote(`cbt_tka_results/${cbtEncodeKey(key)}.json`, entry);
+                    if (!(await cbt_writeRemote(`cbt_tka_results/${cbtEncodeKey(key)}.json`, entry))) cbt_antri(key, entry);
                 }
                 localStorage.setItem('game_v32_cbt_results', JSON.stringify(cbtRecords));
                 cbt_renderStudentDropdown(); cbt_renderRanking(); cbt_renderAdminStatus();
@@ -4823,7 +5181,7 @@ function cbt_checkSavedSession() {
         function cbt_renderRanking() {
             const el=document.getElementById('cbt-ranking-list'); if(!el) return;
             const ctx=cbt_getAdminSelectedClass();
-            const rows=Object.entries(cbtRecords).filter(([key,r])=>r && (!ctx || r.classId===ctx.classId))
+            const rows=Object.entries(cbtRecords).filter(([key,r])=>r && (!ctx || r.classId===ctx.classId) && (!r.mapel || r.mapel===cbtInfo.mapel))
                 .sort((a,b)=>(Number(b[1].skor)||0)-(Number(a[1].skor)||0) || String(a[1].nama||'').localeCompare(String(b[1].nama||'')));
             el.innerHTML='';
             if(!rows.length) { el.innerHTML=`<p style="color:#aaa;text-align:center">Belum ada hasil Simulasi TKA${ctx ? ' untuk ' + ctx.className : ''}.</p>`; return; }
@@ -4937,6 +5295,7 @@ WAJIB ikuti struktur JSON persis seperti contoh di bawah ini:
     "type": "PG",
     "level": "C4 (Menganalisis)",
     "topic": "Nama Materi",
+    "explanation": "Cara mengerjakan bernomor, satu langkah per baris: 1. ... 2. ... 3. ...",
     "stimulus": "Teks bacaan, studi kasus, atau ilustrasi soal. Gunakan <br> untuk baris baru dan <b>...</b> atau <i>...</i> jika perlu.",
     "question": "Pertanyaan utama berdasarkan stimulus di atas ....",
     "options": [
@@ -4952,6 +5311,7 @@ WAJIB ikuti struktur JSON persis seperti contoh di bawah ini:
     "type": "PGK",
     "level": "C5 (Mengevaluasi)",
     "topic": "Nama Materi",
+    "explanation": "Cara mengerjakan bernomor, satu langkah per baris: 1. ... 2. ... 3. ...",
     "stimulus": "Teks bacaan atau kasus untuk soal pilihan ganda kompleks.",
     "question": "Pilihlah <b>dua</b> pernyataan yang paling tepat berdasarkan stimulus di atas!",
     "options": [
@@ -4967,6 +5327,7 @@ WAJIB ikuti struktur JSON persis seperti contoh di bawah ini:
     "type": "CAT",
     "level": "C4 (Menganalisis)",
     "topic": "Nama Materi",
+    "explanation": "Cara mengerjakan bernomor, satu langkah per baris: 1. ... 2. ... 3. ...",
     "stimulus": "Teks bacaan atau data untuk dianalisis benar/salahnya.",
     "question": "Tentukan ketepatan setiap pernyataan berikut dengan memilih <b>Benar</b> atau <b>Salah</b>!",
     "statements": [
@@ -5009,7 +5370,7 @@ Apakah Anda yakin ingin mereset seluruh keikutsertaan Simulasi TKA untuk ${ctx.c
         window.cbt_prevQuestion=cbt_prevQuestion; window.cbt_nextQuestion=cbt_nextQuestion; window.cbt_toggleDoubt=cbt_toggleDoubt;
         window.cbt_openConfirmModal=cbt_openConfirmModal; window.cbt_downloadResultText=cbt_downloadResultText; window.cbt_restartFromResult=cbt_restartFromResult;
         window.cbt_selectCategoryAnswer=cbt_selectCategoryAnswer; window.cbt_exitToStudentMenu=cbt_exitToStudentMenu;
-        window.cbt_saveInfo=cbt_saveInfo; window.cbt_refreshData=cbt_refreshData; window.cbt_applyRemoteRecords=cbt_applyRemoteRecords; window.cbt_renderStudentDropdown=cbt_renderStudentDropdown; window.cbt_checkSavedSession=cbt_checkSavedSession;
+        window.cbt_saveInfo=cbt_saveInfo; window.cbt_simpanJadwal=cbt_simpanJadwal; window.cbt_refreshData=cbt_refreshData; window.cbt_applyRemoteRecords=cbt_applyRemoteRecords; window.cbt_renderStudentDropdown=cbt_renderStudentDropdown; window.cbt_checkSavedSession=cbt_checkSavedSession;
         window.cbt_saveQuestions=cbt_saveQuestions; window.cbt_saveToken=cbt_saveToken; window.cbt_resetOne=cbt_resetOne; window.cbt_resetAll=cbt_resetAll; window.cbt_copyPrompt=cbt_copyPrompt;
         window.cbt_onExamFinished=cbt_onExamFinished; window.cbt_validateEntry=cbt_validateEntry;
         document.getElementById('cbt-upload-json').addEventListener('change',e=>cbt_uploadJson(e.target.files[0]));
@@ -5059,6 +5420,7 @@ Apakah Anda yakin ingin mereset seluruh keikutsertaan Simulasi TKA untuk ${ctx.c
   });
   document.getElementById('cbt-save-token').onclick=window.cbt_saveToken;
     document.getElementById('cbt-save-info').onclick=window.cbt_saveInfo;
+    document.getElementById('cbt-save-jadwal').onclick=window.cbt_simpanJadwal;
   document.getElementById('cbt-save-questions').onclick=window.cbt_saveQuestions;
   document.getElementById('cbt-reset-class').onclick=()=>window.cbt_showResetAllConfirm();
 })();
@@ -5399,6 +5761,7 @@ Apakah Anda yakin ingin mereset seluruh keikutsertaan Simulasi TKA untuk ${ctx.c
             btnReset.style.cssText = 'background:#10b981;color:#fff;border:2px solid #064e3b;border-radius:6px;padding:6px 10px;font-weight:bold;font-size:12px;cursor:pointer;white-space:nowrap;';
             btnReset.onclick = async () => {
                 if (!(await konfirmasi(`Reset status pelanggaran dan buka kunci ujian untuk "${r.nama}"?`, { ya: 'Ya, reset', bahaya: false }))) return;
+                catatTamu('mereset pelanggaran ' + r.nama);
                 await acDeleteRecord(key);
                 if (toastEl) toastEl.style.display = 'none';
                 alert(`✅ Akun "${r.nama}" telah direset dan diizinkan mengikuti ujian kembali.`);
@@ -5426,17 +5789,24 @@ Apakah Anda yakin ingin mereset seluruh keikutsertaan Simulasi TKA untuk ${ctx.c
     }
 
     // Event listener deteksi pindah tab / minimize / buka jendela lain
+    // Toleransi: keluar kurang dari 5 detik (misalnya layar mati sebentar) tidak dihitung pelanggaran
+    let acTundaId = null;
+    function acTunda(alasan) {
+        if (acTundaId) return;
+        acTundaId = setTimeout(() => {
+            acTundaId = null;
+            if (document.hidden || !document.hasFocus()) acHandleViolation(alasan);
+        }, 5000);
+    }
     document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-            acHandleViolation('Berpindah tab / meminimalkan browser');
-        }
+        if (document.hidden) acTunda('Berpindah tab / meminimalkan browser');
     });
 
     window.addEventListener('blur', () => {
         // Jalankan hanya jika fokus benar-benar keluar dari jendela dokumen
         setTimeout(() => {
             if (!document.hasFocus()) {
-                acHandleViolation('Membuka jendela / aplikasi lain');
+                acTunda('Membuka jendela / aplikasi lain');
             }
         }, 150);
     });
