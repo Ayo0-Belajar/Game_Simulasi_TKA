@@ -211,6 +211,17 @@
         body.guest-mode #anticheat-reset-class-btn, body.guest-mode .rocket-rank-item button, body.guest-mode #btnResetRocketRank, body.guest-mode #quiz-lock-box,
         body.guest-mode #resetAbsenQuizBtn, body.guest-mode #resetAbsenGameBtn, body.guest-mode .reset-one-btn,
         body.guest-mode #cbt-admin-panel > :not(.tamu-boleh) { display: none !important; }
+        /* Panel guru: layar permainan disembunyikan, tiap menu bisa dibuka-tutup */
+        body.panel-guru .canvas-container > :not(#ui) { display: none !important; }
+        body.panel-guru #ui > :not(#backBtn):not(#refreshBtn) { display: none !important; }
+        body:not(.panel-guru) #refreshBtn { display: none !important; }
+        body.panel-guru .guru-panel > h3:first-child { cursor: pointer; user-select: none; margin-bottom: 10px; }
+        body.panel-guru .guru-panel > h3:first-child::after { content: " \25BE"; }
+        body.panel-guru .guru-panel.tutup > h3:first-child { margin-bottom: 0; }
+        body.panel-guru .guru-panel.tutup > h3:first-child::after { content: " \25B8"; }
+        body.panel-guru .guru-panel.tutup.tutup > :not(h3:first-child) { display: none !important; }
+        body.guest-mode #app-settings-panel#app-settings-panel > h3:first-child,
+        body.guest-mode #cbt-admin-panel#cbt-admin-panel > h3:first-child { display: block !important; }
     </style>
 </head>
 <body class="pb-24">
@@ -308,6 +319,7 @@
                     </div>
                     <button class="action-btn" id="skipBtn" style="background-color: #ffa500; display: none;">⏭️ SKIP</button>
                     <button class="action-btn" id="backBtn" style="background-color: #ff6b6b;">Kembali</button>
+                    <button class="action-btn" id="refreshBtn" type="button" style="background-color:#0ea5e9;color:#fff;">🔄 Muat Ulang</button>
                 </div>
             </div>
 
@@ -2490,6 +2502,8 @@ Materi yang ingin dibuat: [TULIS MATERI ANDA DI SINI, CONTOH: Bahasa Indonesia K
             if (peranMasuk) {
                 document.body.classList.toggle('guest-mode', isGuruTamu);
                 isGuruMode = true; loginScreen.style.display = 'none'; gameArea.style.display = 'flex';
+                document.body.classList.add('panel-guru');
+                document.querySelectorAll('.guru-panel').forEach(p => p.classList.add('tutup'));
                 leaderboardPanel.style.display = 'flex'; progressPanel.style.display = 'flex'; attendancePanel.style.display = 'flex'; questionPanel.style.display = 'flex'; rocketScorePanel.style.display = 'flex'; classPanel.style.display = 'flex';
                 document.getElementById('app-settings-panel').style.display = 'flex';
                 document.getElementById('cbt-admin-panel').style.display = 'flex';
@@ -3188,13 +3202,35 @@ Materi yang ingin dibuat: [TULIS MATERI ANDA DI SINI, CONTOH: Bahasa Indonesia K
                 loginScreen.style.display = 'flex';
                 isGuruMode = false; 
                 guruPasswordInput.value = "";
-                document.body.classList.remove('guest-mode');
+                document.body.classList.remove('guest-mode', 'panel-guru');
                 keluarFirebase();
             } else {
                 // Jika Siswa, kembali ke menu pilihan (Kuis/Game)
                 studentChoiceScreen.style.display = 'flex';
             }
         };
+
+        document.getElementById('refreshBtn').onclick = async function () {
+            this.disabled = true; this.textContent = 'Memuat...';
+            try {
+                if (!navigator.onLine) throw new Error('offline');
+                await loadClassesFromFirebase();
+                muatMapel();
+                if (window.cbt_refreshData) await window.cbt_refreshData();
+                if (window.ac_refresh) await window.ac_refresh();
+                await loadQuestionsFromFirebase(); await fetchDatabase(); setTimeout(drawProgressChart, 300);
+                if (window.notifToast) window.notifToast('Data terbaru sudah dimuat', '🔄');
+            } catch (e) {
+                alert('Gagal memuat data. Periksa koneksi internet lalu coba lagi.');
+            } finally { this.disabled = false; this.textContent = '🔄 Muat Ulang'; }
+        };
+
+        // Ketuk judul menu di panel guru untuk membuka atau menutupnya
+        document.querySelectorAll('.guru-panel > h3:first-child').forEach(judul => {
+            judul.tabIndex = 0;
+            judul.onclick = () => judul.parentElement.classList.toggle('tutup');
+            judul.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); judul.click(); } };
+        });
 
         window.onload = async () => { 
             applyTheme(); 
@@ -3332,6 +3368,7 @@ Materi yang ingin dibuat: [TULIS MATERI ANDA DI SINI, CONTOH: Bahasa Indonesia K
                 <button onclick="cbt_startNewExam()" class="w-full bg-blue-700 hover:bg-blue-800 active:scale-[0.99] text-white font-bold py-3 rounded-xl shadow-md transition text-sm sm:text-base">
                     Mulai Mengerjakan Ujian
                 </button>
+            <button type="button" onclick="cbt_lihatHasil()" class="w-full mt-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl shadow-md text-sm sm:text-base" style="background:#059669;color:#fff;">Lihat Hasil &amp; Pembahasan</button>
             <button type="button" onclick="cbt_exitToStudentMenu()" class="w-full mt-3 bg-slate-500 hover:bg-slate-600 text-white font-semibold py-2 rounded-xl text-sm">Kembali ke Menu Siswa</button>
             </div>
         </div>
@@ -4297,11 +4334,23 @@ function cbt_checkSavedSession() {
         }
 
         // ==================== TIMER UJIAN ====================
+        // sisa waktu tidak boleh melewati jam tutup ujian
+        function cbt_potongJamTutup() {
+            const tutup = Date.parse(cbtJadwal.tutup);
+            if (!tutup) return false;
+            const sisa = Math.max(0, Math.floor((tutup - Date.now()) / 1000));
+            if (sisa >= examState.remainingSeconds - 1) return false;
+            examState.remainingSeconds = sisa;
+            return true;
+        }
+
         function cbt_startTimer() {
             if (timerInterval) clearInterval(timerInterval);
+            if (cbt_potongJamTutup() && examState.remainingSeconds > 0 && window.notifToast) window.notifToast('Waktu mengikuti jam tutup ujian: tinggal ' + Math.ceil(examState.remainingSeconds / 60) + ' menit', '⏰');
             cbt_updateTimerUI();
 
             timerInterval = setInterval(() => {
+                cbt_potongJamTutup();
                 if (examState.remainingSeconds <= 0) {
                     clearInterval(timerInterval);
                     cbt_finishExam(true);
@@ -4707,10 +4756,55 @@ function cbt_checkSavedSession() {
             const langkah = posisi.map((p, i) => baris(t.slice(p[1], i + 1 < posisi.length ? posisi[i + 1][0] : t.length).replace(/<br\s*\/?>\s*$/, '')));
             return baris(t.slice(0, posisi[0][0])) + '<ol style="list-style:decimal;padding-left:20px;margin:0;">' + langkah.map(l => '<li style="margin-bottom:6px;">' + l + '</li>').join('') + '</ol>';
         }
+        // ==================== LIHAT HASIL SETELAH SELESAI ====================
+        function cbt_benar(idx) {
+            const r = examState.lama && examState.lama[questionsData[idx].id];
+            return examState.lama ? !!(r && r.b) : cbt_checkAnswerCorrectness(idx);
+        }
+        function cbt_pesanBelumBuka() {
+            if (cbtJadwal.bahas === 'setelahTutup' && cbtJadwal.tutup) {
+                const jam = new Date(cbtJadwal.tutup).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+                return 'Pembahasan dibuka setelah ' + jam + '. Sesudah itu, tekan tombol Lihat Hasil &amp; Pembahasan.';
+            }
+            return 'Pembahasan belum dibuka oleh guru.';
+        }
+        async function cbt_lihatHasil() {
+            const name = document.getElementById('studentName').value.trim();
+            const token = document.getElementById('examToken').value.trim();
+            const ctx = window.cbt_getGameContext ? window.cbt_getGameContext() : null;
+            if (!ctx) { cbt_showModal('Kelas belum dipilih', 'Silakan kembali dan pilih kelas terlebih dahulu.'); return; }
+            if (!name) { cbt_showModal('Perhatian', 'Silakan pilih <b>Nama Siswa</b> terlebih dahulu.'); return; }
+            document.getElementById('reviewContainer').innerHTML = '';
+            await cbt_refreshData();
+            if (!token || token !== cbtToken) { cbt_showModal('Token tidak sesuai', 'Token ujian yang dimasukkan salah. Silakan tanyakan token kepada guru.'); return; }
+            const data = cbtRecords[cbtRecordKey(ctx.classId, name)];
+            if (!data) { cbt_showModal('Belum ada hasil', 'Belum ada hasil untuk nama ini. Periksa juga koneksi internet.'); return; }
+            let sesi = null;
+            try { sesi = JSON.parse(data.sesi || 'null'); } catch (e) {}
+            let lama = null;
+            if (!sesi) { lama = {}; (data.rinci || []).forEach(r => { lama[r.n] = r; }); }
+            examState = {
+                status: 'finished', studentName: name, studentClass: data.className || ctx.className,
+                currentIndex: 0, remainingSeconds: 0, lama,
+                answers: sesi ? sesi.answers : [],
+                doubts: [],
+                urutan: (sesi && sesi.urutan) || cbt_bank().map(q => q.id),
+                opsi: sesi ? sesi.opsi : null
+            };
+            cbt_susunSoal();
+            const isi = (id, v) => { document.getElementById(id).textContent = v; };
+            isi('resultStudentName', name); isi('resultStudentClass', examState.studentClass);
+            isi('finalScoreDisplay', data.skor); isi('correctCountDisplay', data.benar);
+            isi('wrongCountDisplay', data.salah); isi('predicateDisplay', data.predikat);
+            document.getElementById('loginScreen').classList.add('hidden');
+            document.getElementById('resultScreen').classList.remove('hidden');
+            cbt_renderReviewList();
+        }
+
         function cbt_renderReviewList() {
             const container = document.getElementById('reviewContainer');
             container.innerHTML = '';
-            if (!cbt_bolehBahas()) { container.innerHTML = '<p class="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-4 text-center">Pembahasan belum dibuka oleh guru.</p>'; return; }
+            if (!cbt_bolehBahas()) { container.innerHTML = '<p class="text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-xl p-4 text-center">' + cbt_pesanBelumBuka() + '</p>'; return; }
             let aktif = 0, hanyaSalah = false;
             const bar = document.createElement('div'); bar.className = 'flex items-center gap-2 mb-3';
             const grid = document.createElement('div'); grid.className = 'grid grid-cols-8 gap-1.5';
@@ -4726,14 +4820,14 @@ function cbt_checkSavedSession() {
                 });
                 grid.innerHTML = '';
                 questionsData.forEach((q, idx) => {
-                    const benar = cbt_checkAnswerCorrectness(idx);
+                    const benar = cbt_benar(idx);
                     if (hanyaSalah && benar) return;
                     const n = document.createElement('button'); n.type = 'button'; n.textContent = idx + 1;
                     n.className = 'py-2 rounded-lg text-sm font-semibold border ' + (benar ? 'bg-emerald-100 border-emerald-300 text-emerald-800' : 'bg-rose-100 border-rose-300 text-rose-800') + (idx === aktif ? ' ring-2 ring-blue-600' : '');
                     n.onclick = () => { aktif = idx; gambar(true); };
                     grid.appendChild(n);
                 });
-                const q = questionsData[aktif], idx = aktif, benar = cbt_checkAnswerCorrectness(idx);
+                const q = questionsData[aktif], idx = aktif, benar = cbt_benar(idx);
                 const bacaan = q.stimulus ? `<div class="bg-slate-50 border-l-4 border-blue-600 p-3 rounded-r-lg text-slate-700 text-xs sm:text-sm mb-2">${q.stimulus}</div>` : '';
                 const teksBahas = q.explanation || q.pembahasan;
                 const bahas = teksBahas ? `<div class="mt-3 bg-blue-50 border-l-4 border-blue-600 p-3 rounded-r-lg text-xs sm:text-sm text-blue-900 leading-relaxed"><div class="font-bold mb-1">Cara mengerjakan</div>${cbt_rapikanLangkah(teksBahas)}</div>` : '';
@@ -4746,7 +4840,7 @@ function cbt_checkSavedSession() {
                     ${bacaan}
                     <p class="text-sm font-semibold text-slate-800 mb-2">${q.question}</p>
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs sm:text-sm bg-white p-3 rounded-lg border border-slate-200">
-                        <div><span class="text-slate-500 font-semibold block mb-1">Jawaban Anda:</span><div class="${benar ? 'text-emerald-700' : 'text-rose-700'}">${cbt_formatAnswerText(q, examState.answers[idx])}</div></div>
+                        <div><span class="text-slate-500 font-semibold block mb-1">Jawaban Anda:</span><div class="${benar ? 'text-emerald-700' : 'text-rose-700'}">${examState.lama ? (examState.lama[q.id] && examState.lama[q.id].p) || '<i>Tidak tersimpan (ujian sebelum pembaruan)</i>' : cbt_formatAnswerText(q, examState.answers[idx])}</div></div>
                         <div><span class="text-slate-500 font-semibold block mb-1">Kunci Jawaban Benar:</span><div class="text-emerald-800">${cbt_formatAnswerText(q, q.answer)}</div></div>
                     </div>
                     ${bahas}
@@ -4779,7 +4873,7 @@ function cbt_checkSavedSession() {
             content += `=====================================================\n\n`;
 
             questionsData.forEach((q, idx) => {
-                const status = cbt_checkAnswerCorrectness(idx) ? 'BENAR' : 'SALAH';
+                const status = cbt_benar(idx) ? 'BENAR' : 'SALAH';
                 content += `Soal No. ${questionsData.indexOf(q) + 1} [${q.level} - ${q.topic}] -> ${status}\n`;
             });
 
@@ -5044,6 +5138,13 @@ function cbt_checkSavedSession() {
                     const c = getClassById(sel.value); if (!c) return;
                     const data = Object.values(res.data || {}).filter(x => cocok(x, c.name));
                     baris('Diperbarui otomatis tiap 5 detik', '#aaa');
+                    // rekap: nama per status
+                    const rekap = { 'Belum mulai': [], 'Sedang mengerjakan': [], 'Selesai': [] };
+                    (c.students || []).forEach(n => {
+                        const x = data.find(d => d.nama === n);
+                        rekap[!x ? 'Belum mulai' : x.selesai ? 'Selesai' : 'Sedang mengerjakan'].push(n);
+                    });
+                    Object.entries(rekap).forEach(([judul, nama]) => baris(`${judul}: ${nama.length} siswa` + (nama.length && judul !== 'Selesai' ? ` (${nama.join(', ')})` : ''), judul === 'Belum mulai' ? '#fbbf24' : judul === 'Selesai' ? '#4ade80' : '#93c5fd', true));
                     (c.students || []).forEach(n => {
                         const x = data.find(d => d.nama === n);
                         if (!x) baris(`${n}: belum mulai`, '#999');
@@ -5173,10 +5274,13 @@ function cbt_checkSavedSession() {
             if (!ctx) { select.innerHTML = '<option value="">Kelas belum dipilih</option>'; return; }
             document.getElementById('studentClass').value = ctx.className;
             (ctx.students || []).forEach(name => {
-                if (!name || cbtRecords[cbtRecordKey(ctx.classId,name)]) return;
+                if (!name) return;
+                const sudah = !!cbtRecords[cbtRecordKey(ctx.classId,name)];
                 const opt = document.createElement('option');
                 opt.value = name;
-                if (window.ac_isLocked && window.ac_isLocked(ctx.classId, name, 'Simulasi TKA')) {
+                if (sudah) {
+                    opt.textContent = name + ' ✓ sudah selesai';
+                } else if (window.ac_isLocked && window.ac_isLocked(ctx.classId, name, 'Simulasi TKA')) {
                     opt.textContent = name + ' (Terkunci - Pelanggaran)';
                     opt.disabled = true;
                 } else {
@@ -5202,7 +5306,7 @@ function cbt_checkSavedSession() {
                 cbt_renderStudentDropdown();
                 return false;
             }
-                        if (cbtRecords[cbtRecordKey(ctx.classId,name)]) { cbt_showModal('Ujian sudah diikuti','Nama siswa ini sudah menyelesaikan Simulasi TKA. Hubungi guru jika perlu reset.'); cbt_renderStudentDropdown(); return false; }
+                        if (cbtRecords[cbtRecordKey(ctx.classId,name)]) { cbt_showModal('Ujian sudah diikuti','Nama siswa ini sudah menyelesaikan Simulasi TKA. Tekan tombol <b>Lihat Hasil &amp; Pembahasan</b>.'); cbt_renderStudentDropdown(); return false; }
             return true;
         }
         async function cbt_onExamFinished(name, className, score, correct, wrong, predicate) {
@@ -5215,7 +5319,7 @@ function cbt_checkSavedSession() {
                     cbtRecords[key] = existingRes.data;
                 } else if (!cbtRecords[key]) {
                     cbt_kirimProgres(true);
-                const entry = {rinci:questionsData.map((q,i)=>({n:q.id,t:q.topic||'Lainnya',b:cbt_checkAnswerCorrectness(i)?1:0,p:(q.type==='PG'&&q.options&&examState.answers[i]!=null)?String(q.options[examState.answers[i]]||''):''})),mapel:cbtInfo.mapel,classId:ctx.classId,className:ctx.className,nama:name,skor:score,benar:correct,salah:wrong,predikat:predicate,tanggal:new Date().toISOString()};
+                const entry = {rinci:questionsData.map((q,i)=>({n:q.id,t:q.topic||'Lainnya',b:cbt_checkAnswerCorrectness(i)?1:0,p:(q.type==='PG'&&q.options&&examState.answers[i]!=null)?String(q.options[examState.answers[i]]||''):''})),mapel:cbtInfo.mapel,classId:ctx.classId,className:ctx.className,nama:name,skor:score,benar:correct,salah:wrong,predikat:predicate,tanggal:new Date().toISOString(),sesi:JSON.stringify({answers:examState.answers,urutan:examState.urutan||null,opsi:examState.opsi||null})};
                     cbtRecords[key] = entry;
                     if (!(await cbt_writeRemote(`cbt_tka_results/${cbtEncodeKey(key)}.json`, entry))) cbt_antri(key, entry);
                 }
@@ -5303,12 +5407,16 @@ function cbt_checkSavedSession() {
             if(!targetClassId || !name) return;
             const recordKey=key || cbtRecordKey(targetClassId,name);
             if(!Object.prototype.hasOwnProperty.call(cbtRecords,recordKey)) return;
+            if(!await konfirmasi(`Reset keikutsertaan Simulasi TKA untuk ${name}?\nNilai, pembahasan, dan data pantauannya akan dihapus.`)) return;
+            const lama = cbtRecords[recordKey] || {};
+            const kunciPantau = `${lama.className || (ctx && ctx.className)}::${name}::${kodeMapel(cbtInfo.mapel)}`;
             cbtIsMutating = true;
             try {
                 delete cbtRecords[recordKey];
                 localStorage.setItem('game_v32_cbt_results',JSON.stringify(cbtRecords));
                 cbt_renderStudentDropdown(); cbt_renderRanking(); cbt_renderAdminStatus();
                 const saved=await cbt_deleteRemote(`cbt_tka_results/${cbtEncodeKey(recordKey)}.json`);
+                await cbt_deleteRemote(`app_settings/progres_tka/${cbtEncodeKey(kunciPantau)}.json`);
                 if(!saved) cbt_showModal('Reset tersimpan di perangkat','Data keikutsertaan direset pada perangkat ini, tetapi server tidak merespons. Periksa koneksi lalu coba lagi.');
             } finally {
                 cbtIsMutating = false;
@@ -5330,7 +5438,11 @@ function cbt_checkSavedSession() {
                 localStorage.setItem('game_v32_cbt_results',JSON.stringify(cbtRecords));
                 cbt_renderStudentDropdown(); cbt_renderRanking(); cbt_renderAdminStatus();
                 const results = await Promise.all(keysToDelete.map(k => cbt_deleteRemote(`cbt_tka_results/${cbtEncodeKey(k)}.json`)));
-                const saved = results.every(Boolean);
+                // pantauan kelas ini untuk mapel aktif ikut dihapus, termasuk yang belum selesai
+                const pantau = await cbt_readRemote('app_settings/progres_tka.json');
+                const sisa = Object.entries((pantau.ok && pantau.data) || {}).filter(([, x]) => x && x.kelas === ctx.className && x.mapel === cbtInfo.mapel);
+                const hapus = await Promise.all(sisa.map(([k]) => cbt_deleteRemote(`app_settings/progres_tka/${cbtEncodeKey(k)}.json`)));
+                const saved = pantau.ok && results.every(Boolean) && hapus.every(Boolean);
                 if(!saved) alert('Reset tersimpan di perangkat, tetapi server tidak merespons. Periksa koneksi lalu coba lagi.');
                 else alert(`✅ Reset berhasil! ${removed} data keikutsertaan Simulasi TKA untuk ${ctx.className} telah dihapus.`);
             } finally {
@@ -5412,7 +5524,7 @@ Jumlah grup stimulus: [TULIS ANGKA]`;
             const ctx = cbt_getAdminSelectedClass();
             if (!ctx) { alert('Kelas belum dipilih. Silakan pilih kelas terlebih dahulu.'); return; }
             if (await konfirmasi(`Konfirmasi Reset:
-Apakah Anda yakin ingin mereset seluruh keikutsertaan Simulasi TKA untuk ${ctx.className}?`)) {
+Apakah Anda yakin ingin mereset seluruh keikutsertaan Simulasi TKA untuk ${ctx.className}?\nNilai, pembahasan, dan data pantauan kelas ini akan dihapus.`)) {
                 await cbt_resetAll();
             }
         };
@@ -5422,7 +5534,7 @@ Apakah Anda yakin ingin mereset seluruh keikutsertaan Simulasi TKA untuk ${ctx.c
         window.cbt_selectCategoryAnswer=cbt_selectCategoryAnswer; window.cbt_exitToStudentMenu=cbt_exitToStudentMenu;
         window.cbt_saveInfo=cbt_saveInfo; window.cbt_simpanJadwal=cbt_simpanJadwal; window.cbt_refreshData=cbt_refreshData; window.cbt_applyRemoteRecords=cbt_applyRemoteRecords; window.cbt_renderStudentDropdown=cbt_renderStudentDropdown; window.cbt_checkSavedSession=cbt_checkSavedSession;
         window.cbt_saveQuestions=cbt_saveQuestions; window.cbt_saveToken=cbt_saveToken; window.cbt_resetOne=cbt_resetOne; window.cbt_resetAll=cbt_resetAll; window.cbt_copyPrompt=cbt_copyPrompt;
-        window.cbt_onExamFinished=cbt_onExamFinished; window.cbt_validateEntry=cbt_validateEntry;
+        window.cbt_lihatHasil=cbt_lihatHasil; window.cbt_onExamFinished=cbt_onExamFinished; window.cbt_validateEntry=cbt_validateEntry;
         document.getElementById('cbt-upload-json').addEventListener('change',e=>cbt_uploadJson(e.target.files[0]));
         document.getElementById('cbt-upload-btn').onclick=()=>document.getElementById('cbt-upload-json').click();
         document.getElementById('cbt-copy-btn').onclick=cbt_copyPrompt;
